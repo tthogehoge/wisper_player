@@ -73,7 +73,7 @@ mark{background:#ffe066}
       <input id="q" placeholder="キーワードで検索 (空欄で一覧)">
       <div id="lopts">
         <span id="cnt"></span>
-        <label><input type="checkbox" id="asc"> 古い順</label>
+        <label><input type="checkbox" id="asc" checked> 古い順</label>
       </div>
     </div>
     <div id="lbody"><ul id="list"></ul></div>
@@ -90,9 +90,9 @@ mark{background:#ffe066}
     </div>
     <div id="tr-pane">
       <div id="trhead">
+        <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
         <span class="label" style="font-weight:normal;color:#888;font-size:.85em">文字起こし</span>
         <span class="title" id="tr-title">—</span>
-        <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
       </div>
       <div id="summary"></div>
       <div id="tr"><div class="muted">左の一覧からファイルを選んでください（名前クリック=表示、▶=再生）</div></div>
