@@ -7,16 +7,18 @@ html,body{height:100%;margin:0}
 body{font-family:sans-serif;font-size:14px}
 #app{display:flex;height:100vh;height:100dvh}
 #left{width:360px;min-width:260px;border-right:1px solid #ddd;display:flex;flex-direction:column}
-#right{flex:1;min-width:0;display:flex;flex-direction:column;padding:8px}
+#right{flex:1;min-width:0;display:flex;flex-direction:column;padding:0}
 #lhead{padding:8px;border-bottom:1px solid #eee}
 #q{width:100%;font-size:1.05em;padding:6px}
 #lopts{margin-top:4px;font-size:.85em;color:#555;display:flex;justify-content:space-between}
 #lbody{flex:1;overflow-y:auto}
 ul{padding:0;margin:0}
-li{cursor:pointer;padding:6px 8px;list-style:none;border-bottom:1px solid #eee}
+li{padding:6px 8px;list-style:none;border-bottom:1px solid #eee;display:flex;gap:6px;align-items:flex-start}
 li:hover{background:#f0f0f0}
-li.curfile{background:#dbeafe}
-li.rec{color:#999;cursor:default}
+li.playing{background:#dbeafe}
+li.viewing{outline:2px solid #93c5fd;outline-offset:-2px}
+li.rec{color:#999}
+.row{flex:1;min-width:0;cursor:pointer}
 .ts{color:#666;font-size:.85em}
 .name{word-break:break-all}
 .badge{font-size:.75em;margin-left:6px;padding:0 4px;border-radius:3px}
@@ -24,13 +26,24 @@ li.rec{color:#999;cursor:default}
 .b-wait{background:#fef3c7;color:#92400e}
 .b-pos{color:#b45309}
 mark{background:#ffe066}
-#now{margin:2px 0 6px;color:#333;font-weight:bold;word-break:break-all}
+.playbtn{
+  flex:none;width:2em;height:2em;margin-top:2px;padding:0;border:1px solid #ccc;
+  border-radius:4px;background:#fff;cursor:pointer;font-size:14px;line-height:1;
+}
+.playbtn:hover{background:#e0f2fe;border-color:#38bdf8}
+.playbtn:disabled{opacity:.4;cursor:default}
+#player-pane{flex:none;padding:8px;border-bottom:1px solid #ddd;background:#fafafa}
+#now{margin:0 0 6px;color:#333;font-weight:bold;word-break:break-all}
+#now .label{font-weight:normal;color:#888;font-size:.85em;margin-right:4px}
 #player{width:100%;height:40px}
-#opts{margin:6px 0;font-size:.9em}
-#trhead{margin:6px 0 4px;font-weight:bold}
-#tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;position:relative}
-.seg{cursor:pointer;padding:3px 4px;line-height:1.6}
-.seg:hover{background:#f0f0f0}
+#opts{margin:6px 0 0;font-size:.9em}
+#tr-pane{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px}
+#trhead{margin:0 0 4px;font-weight:bold;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#trhead .title{flex:1;min-width:0;word-break:break-all}
+#tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;position:relative;min-height:0}
+.seg{padding:3px 4px;line-height:1.6}
+.seg.seekable{cursor:pointer}
+.seg.seekable:hover{background:#f0f0f0}
 .seg.cur{background:#dbeafe}
 .seg time{color:#888;font-size:.8em;margin-right:6px}
 .muted{color:#777;padding:8px}
@@ -52,65 +65,111 @@ mark{background:#ffe066}
     <div id="lbody"><ul id="list"></ul></div>
   </div>
   <div id="right">
-    <div id="now">&nbsp;</div>
-    <audio id="player" controls preload="metadata"></audio>
-    <div id="opts">
-      <label><input type="checkbox" id="auto" checked> 終わったら次(日時順)を連続再生</label>
-      <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
+    <div id="player-pane">
+      <div id="now"><span class="label">再生中</span><span id="now-name">&nbsp;</span></div>
+      <audio id="player" controls preload="metadata"></audio>
+      <div id="opts">
+        <label><input type="checkbox" id="auto" checked> 終わったら次(日時順)を連続再生</label>
+        <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
+      </div>
     </div>
-    <div id="trhead">文字起こし</div>
-    <div id="tr"><div class="muted">左の一覧からファイルを選んでください</div></div>
+    <div id="tr-pane">
+      <div id="trhead">
+        <span class="label" style="font-weight:normal;color:#888;font-size:.85em">文字起こし</span>
+        <span class="title" id="tr-title">—</span>
+        <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
+      </div>
+      <div id="tr"><div class="muted">左の一覧からファイルを選んでください（名前クリック=表示、▶=再生）</div></div>
+    </div>
   </div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
-const p=$('player'), list=$('list'), now=$('now'), cnt=$('cnt'), tr=$('tr'),
-      autoChk=$('auto'), followChk=$('follow'), ascChk=$('asc'), qbox=$('q'), lbody=$('lbody');
+const p=$('player'), list=$('list'), nowName=$('now-name'), cnt=$('cnt'), tr=$('tr'),
+      autoChk=$('auto'), followChk=$('follow'), ascChk=$('asc'), qbox=$('q'), lbody=$('lbody'),
+      trTitle=$('tr-title'), trPlay=$('tr-play');
 const fmt=s=>new Date(s*1000).toISOString().substr(11,8);
-let curId=null, lastSent=0, advancing=false;
+let playId=null, viewId=null, lastSent=0, advancing=false;
 let segs=[], segEls=[], curIdx=-1, trId=null;
 let fileData=[], mode='files';
 
 const fileOf=id=>fileData.find(f=>f.id===id);
 
-function markCurFile(scroll){
-  list.querySelectorAll('li.curfile').forEach(e=>e.classList.remove('curfile'));
+function markList(scrollPlay, scrollView){
+  list.querySelectorAll('li.playing,li.viewing').forEach(e=>{
+    e.classList.remove('playing','viewing');
+  });
   if(mode!=='files')return;
-  const el=list.querySelector(`li[data-id="${curId}"]`);
-  if(el){el.classList.add('curfile'); if(scroll)el.scrollIntoView({block:'nearest'})}
+  if(playId!=null){
+    const el=list.querySelector(`li[data-id="${playId}"]`);
+    if(el){el.classList.add('playing'); if(scrollPlay)el.scrollIntoView({block:'nearest'})}
+  }
+  if(viewId!=null&&viewId!==playId){
+    const el=list.querySelector(`li[data-id="${viewId}"]`);
+    if(el){el.classList.add('viewing'); if(scrollView)el.scrollIntoView({block:'nearest'})}
+  }
 }
+
+function makePlayBtn(title, onClick, disabled){
+  const b=document.createElement('button');
+  b.type='button'; b.className='playbtn'; b.title=title; b.textContent='▶';
+  b.disabled=!!disabled;
+  if(!disabled) b.onclick=e=>{e.stopPropagation(); onClick()};
+  return b;
+}
+
 async function loadFiles(){
   fileData=await (await fetch('/api/files')).json();
   if(mode==='files')renderFiles();
-  const f=fileOf(curId);
-  if(f&&f.done&&!segs.length&&trId===curId){trId=null;loadTranscript(curId)}
+  const f=fileOf(viewId);
+  if(f&&f.done&&!segs.length&&trId===viewId){trId=null; loadTranscript(viewId)}
 }
+
 function badge(text,cls){
   const b=document.createElement('span'); b.className='badge '+cls; b.textContent=text; return b;
 }
+
 function renderFiles(){
   const arr=ascChk.checked?[...fileData].reverse():fileData;
   cnt.textContent=`${arr.length}件`;
   list.innerHTML='';
-  if(!arr.length)list.innerHTML='<div class="muted">ファイルがありません</div>';
+  if(!arr.length){list.innerHTML='<div class="muted">ファイルがありません</div>'; return}
   arr.forEach(f=>{
     const li=document.createElement('li'); li.dataset.id=f.id;
+    const row=document.createElement('div'); row.className='row';
     const ts=document.createElement('div'); ts.className='ts'; ts.textContent=f.ts;
     ts.appendChild(f.done?badge('文字起こし済','b-done'):badge('未','b-wait'));
     if(f.recording)ts.appendChild(badge('録音中?','b-wait'));
     if(f.pos>5)ts.appendChild(badge('▶ '+fmt(f.pos),'b-pos'));
     const n=document.createElement('div'); n.className='name'; n.textContent=f.name;
-    li.append(ts,n);
-    if(f.recording){li.classList.add('rec')}
-    else li.onclick=()=>play(f.id,f.pos>5?f.pos:0,f.name);
+    row.append(ts,n);
+    if(f.recording){
+      li.classList.add('rec');
+      li.append(makePlayBtn('',()=>{},true), row);
+    }else{
+      row.onclick=()=>viewFile(f.id,f.name);
+      li.append(makePlayBtn('再生',()=>play(f.id,f.pos>5?f.pos:0,f.name)), row);
+    }
     list.appendChild(li);
   });
-  markCurFile(false);
+  markList(false,false);
 }
 ascChk.onchange=()=>{if(mode==='files')renderFiles()};
 
-async function loadTranscript(id){
-  if(trId===id)return;
+function viewFile(id, name){
+  viewId=id;
+  trTitle.textContent=name||fileOf(id)?.name||('#'+id);
+  trPlay.disabled=false;
+  trPlay.onclick=()=>{
+    const f=fileOf(id);
+    play(id, (f&&f.pos>5)?f.pos:0, name||f?.name);
+  };
+  markList(false,true);
+  loadTranscript(id);
+}
+
+async function loadTranscript(id, force=false){
+  if(trId===id && !force)return;
   trId=id; segs=[]; segEls=[]; curIdx=-1;
   tr.innerHTML='<div class="muted">読み込み中…</div>';
   const data=await (await fetch('/api/transcript/'+id)).json();
@@ -121,24 +180,30 @@ async function loadTranscript(id){
     tr.innerHTML='<div class="muted">'+((f&&!f.done)?'文字起こし待ちです(完了すると自動で表示されます)':'文字起こしがありません')+'</div>';
     return;
   }
+  const same=()=>playId===id;
   const frag=document.createDocumentFragment();
   data.forEach(s=>{
     const d=document.createElement('div'); d.className='seg';
+    if(same()) d.classList.add('seekable');
     const t=document.createElement('time'); t.textContent=fmt(s.start);
     d.append(t,document.createTextNode(s.text));
-    d.onclick=()=>{p.currentTime=s.start;p.play()};
+    d.onclick=()=>{
+      if(playId===id){p.currentTime=s.start; p.play()}
+    };
     frag.appendChild(d); segEls.push(d);
   });
   tr.appendChild(frag);
   updateCur(true);
 }
+
 function findIdx(t){
   let lo=0,hi=segs.length-1,r=-1;
   while(lo<=hi){const m=(lo+hi)>>1; if(segs[m].start<=t){r=m;lo=m+1}else hi=m-1}
   return r;
 }
 function updateCur(force){
-  if(!segs.length)return;
+  // 追従ハイライトは「表示中の文字起こし」が再生中ファイルのときだけ
+  if(viewId!==playId||!segs.length)return;
   const i=findIdx(p.currentTime||0);
   if(i===curIdx&&!force)return;
   if(curIdx>=0&&segEls[curIdx])segEls[curIdx].classList.remove('cur');
@@ -155,18 +220,30 @@ function post(id,pos){
   return fetch('/api/progress',{method:'POST',keepalive:true,
     headers:{'Content-Type':'application/json'},body:JSON.stringify({id,pos})});
 }
+
 function play(id,start,name,auto=true){
-  curId=id; now.textContent=name||'';
-  loadTranscript(id); markCurFile(true);
+  playId=id;
+  nowName.textContent=name||fileOf(id)?.name||'';
+  // 再生開始時は文字起こしも同じファイルに合わせ、行シークを有効化
+  viewId=id;
+  trTitle.textContent=name||fileOf(id)?.name||('#'+id);
+  trPlay.disabled=false;
+  trPlay.onclick=()=>{
+    const f=fileOf(id);
+    play(id, (f&&f.pos>5)?f.pos:0, name||f?.name);
+  };
+  loadTranscript(id, true);
+  markList(true,false);
   const src='/audio/'+id;
   const go=()=>{p.currentTime=start; if(auto)p.play(); updateCur(true)};
   if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
   else go();
 }
+
 function save(){
-  if(curId==null||advancing||p.ended||!isFinite(p.currentTime))return;
+  if(playId==null||advancing||p.ended||!isFinite(p.currentTime))return;
   navigator.sendBeacon('/api/progress',
-    new Blob([JSON.stringify({id:curId,pos:p.currentTime})],{type:'application/json'}));
+    new Blob([JSON.stringify({id:playId,pos:p.currentTime})],{type:'application/json'}));
 }
 p.addEventListener('timeupdate',()=>{
   updateCur(false);
@@ -178,9 +255,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 window.addEventListener('pagehide',save);
 
 p.addEventListener('ended',async()=>{
-  if(curId==null)return;
+  if(playId==null)return;
   advancing=true;
-  const finished=curId;
+  const finished=playId;
   try{
     await post(finished,0);
     if(autoChk.checked){
@@ -194,9 +271,13 @@ p.addEventListener('ended',async()=>{
 async function init(){
   await loadFiles();
   const r=await (await fetch('/api/recent')).json();
-  if(r.length&&curId==null){
-    curId=r[0].id; now.textContent=r[0].name; p.src='/audio/'+r[0].id;
-    loadTranscript(r[0].id); markCurFile(true);
+  if(r.length&&playId==null){
+    // 前回位置をセットするだけ（自動再生はしない）
+    playId=r[0].id;
+    nowName.textContent=r[0].name;
+    p.src='/audio/'+r[0].id;
+    viewFile(r[0].id, r[0].name);
+    markList(true,false);
     p.addEventListener('loadedmetadata',()=>{p.currentTime=r[0].pos;updateCur(true)},{once:true});
   }
 }
@@ -215,13 +296,15 @@ qbox.oninput=e=>{
     list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
     r.forEach(x=>{
       const li=document.createElement('li');
+      const row=document.createElement('div'); row.className='row';
       const name=document.createElement('div'); name.className='name';
       const b=document.createElement('b'); b.textContent=x.name;
       const time=document.createElement('span'); time.className='ts'; time.textContent='  '+fmt(x.start);
       name.append(b,time);
       const sn=document.createElement('div'); sn.innerHTML=x.snip;
-      li.append(name,sn);
-      li.onclick=()=>play(x.id,x.start,x.name);
+      row.append(name,sn);
+      row.onclick=()=>viewFile(x.id,x.name);
+      li.append(makePlayBtn('ここから再生',()=>play(x.id,x.start,x.name)), row);
       list.appendChild(li);
     });
     lbody.scrollTop=0;
