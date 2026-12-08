@@ -6,8 +6,13 @@
 html,body{height:100%;margin:0}
 body{font-family:sans-serif;font-size:14px}
 #app{display:flex;height:100vh;height:100dvh}
-#left{width:360px;min-width:260px;border-right:1px solid #ddd;display:flex;flex-direction:column}
+#left{width:360px;min-width:180px;max-width:80vw;display:flex;flex-direction:column;flex:none}
+#split{width:5px;flex:none;cursor:col-resize;background:#e5e7eb;border:none;padding:0;margin:0}
+#split:hover,#split.dragging{background:#93c5fd}
 #right{flex:1;min-width:0;display:flex;flex-direction:column;padding:0}
+body.resizing{cursor:col-resize;user-select:none}
+body.resizing *{cursor:col-resize!important}
+
 #lhead{padding:8px;border-bottom:1px solid #eee}
 #q{width:100%;font-size:1.05em;padding:6px}
 #lopts{margin-top:4px;font-size:.85em;color:#555;display:flex;justify-content:space-between}
@@ -57,7 +62,8 @@ mark{background:#ffe066}
 
 @media (max-width:700px){
   #app{flex-direction:column-reverse}
-  #left{width:100%;height:42%;border-right:0;border-top:1px solid #ddd}
+  #left{width:100%!important;max-width:none;height:42%;border-top:1px solid #ddd}
+  #split{display:none}
   #right{height:58%;flex:none}
 }
 </style>
@@ -72,6 +78,7 @@ mark{background:#ffe066}
     </div>
     <div id="lbody"><ul id="list"></ul></div>
   </div>
+  <div id="split" title="ドラッグで幅を変更" role="separator" aria-orientation="vertical"></div>
   <div id="right">
     <div id="player-pane">
       <div id="now"><span class="label">再生中</span><span id="now-name">&nbsp;</span></div>
@@ -94,6 +101,46 @@ mark{background:#ffe066}
 </div>
 <script>
 const $=id=>document.getElementById(id);
+
+(function setupLeftResize(){
+  const left=$('left'), split=$('split');
+  if(!left||!split)return;
+  const KEY='radio-left-w';
+  const MIN=180, MAX_RATIO=0.8;
+  const saved=parseInt(localStorage.getItem(KEY)||'',10);
+  if(saved>=MIN) left.style.width=saved+'px';
+  let startX=0, startW=0;
+  const onMove=e=>{
+    const x=e.touches?e.touches[0].clientX:e.clientX;
+    const max=Math.floor(window.innerWidth*MAX_RATIO);
+    let w=Math.min(max, Math.max(MIN, startW+(x-startX)));
+    left.style.width=w+'px';
+  };
+  const onUp=()=>{
+    split.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    document.removeEventListener('mousemove',onMove);
+    document.removeEventListener('mouseup',onUp);
+    document.removeEventListener('touchmove',onMove);
+    document.removeEventListener('touchend',onUp);
+    localStorage.setItem(KEY, String(parseInt(left.style.width,10)||left.offsetWidth));
+  };
+  const onDown=e=>{
+    if(window.matchMedia('(max-width:700px)').matches)return;
+    e.preventDefault();
+    startX=e.touches?e.touches[0].clientX:e.clientX;
+    startW=left.offsetWidth;
+    split.classList.add('dragging');
+    document.body.classList.add('resizing');
+    document.addEventListener('mousemove',onMove);
+    document.addEventListener('mouseup',onUp);
+    document.addEventListener('touchmove',onMove,{passive:false});
+    document.addEventListener('touchend',onUp);
+  };
+  split.addEventListener('mousedown',onDown);
+  split.addEventListener('touchstart',onDown,{passive:false});
+})();
+
 const p=$('player'), list=$('list'), nowName=$('now-name'), cnt=$('cnt'), tr=$('tr'), summaryBox=$('summary'),
       autoChk=$('auto'), followChk=$('follow'), ascChk=$('asc'), qbox=$('q'), lbody=$('lbody'),
       trTitle=$('tr-title'), trPlay=$('tr-play');
