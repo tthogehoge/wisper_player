@@ -1,1 +1,2 @@
-faster-whisper
+faster-whisper>=1.2,<2
+av>=14,<19
