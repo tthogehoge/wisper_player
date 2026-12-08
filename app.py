@@ -1,20 +1,112 @@
 #!/usr/bin/env python3
 """標準ライブラリのみの検索+再生サーバー(一人用・LAN内向け)。"""
-import os, sqlite3, json, pathlib, re, mimetypes
+import os, sqlite3, json, pathlib, re, mimetypes, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
+ROOT = pathlib.Path(os.environ.get("RADIO_DIR", "/data/radio"))   # indexer.py と同じ値にすること
 DB = os.environ.get("RADIO_DB", "transcripts.db")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
+EXTS = {e.strip().lower() for e in os.environ.get(
+    "RADIO_EXTS", ".mp3,.m4a,.mp4,.aac,.wav,.flac,.ogg,.opus,.mkv,.webm").split(",")}
+RECORDING_SEC = 300
 HTML = (pathlib.Path(__file__).parent / "index.html").read_bytes()
 MIME = {".m4a": "audio/mp4", ".mp4": "video/mp4", ".aac": "audio/aac",
         ".opus": "audio/ogg", ".flac": "audio/flac", ".mkv": "video/x-matroska"}
+
+def ensure_schema(con):
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS files(
+      id INTEGER PRIMARY KEY, path TEXT UNIQUE, mtime REAL, size INTEGER);
+    CREATE VIRTUAL TABLE IF NOT EXISTS segs USING fts5(
+      text, file_id UNINDEXED, start UNINDEXED, tokenize='trigram');
+    CREATE TABLE IF NOT EXISTS progress(
+      file_id INTEGER PRIMARY KEY, pos REAL, updated REAL);
+    """)
+    cols = [r[1] for r in con.execute("PRAGMA table_info(files)")]
+    if "done" not in cols:  # 旧版DBは文字起こし済みのものだけ登録されていた
+        con.execute("ALTER TABLE files ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
+        con.execute("UPDATE files SET done=1")
+    con.commit()
 
 def q(sql, args=()):
     con = sqlite3.connect(DB); con.row_factory = sqlite3.Row
     try: return [dict(r) for r in con.execute(sql, args).fetchall()]
     finally: con.close()
+
+def w(sql, args=()):
+    con = sqlite3.connect(DB)
+    try:
+        con.execute(sql, args); con.commit()
+    finally:
+        con.close()
+
+_c = sqlite3.connect(DB); ensure_schema(_c); _c.close()
+
+_last_scan = 0.0
+def scan():
+    """フォルダ内の新規/変更ファイルを一覧用に登録する(文字起こし前でもOK)。"""
+    global _last_scan
+    if time.time() - _last_scan < 10 or not ROOT.is_dir():
+        return
+    _last_scan = time.time()
+    con = sqlite3.connect(DB)
+    try:
+        ex = {r[0]: (r[1], r[2]) for r in con.execute("SELECT path,mtime,size FROM files")}
+        for p in ROOT.rglob("*"):
+            if not (p.is_file() and p.suffix.lower() in EXTS):
+                continue
+            st = p.stat(); k = str(p)
+            if k not in ex:
+                con.execute("INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,0)",
+                            (k, st.st_mtime, st.st_size))
+            elif ex[k] != (st.st_mtime, st.st_size):
+                con.execute("UPDATE files SET mtime=?, size=?, done=0 WHERE path=?",
+                            (st.st_mtime, st.st_size, k))
+        con.commit()
+    finally:
+        con.close()
+
+def order_key(path, mtime):
+    name = pathlib.Path(path).name
+    m = re.search(r"(?<!\d)(20\d{12})(?!\d)", name)
+    ts = m[1] if m else time.strftime("%Y%m%d%H%M%S", time.localtime(mtime))
+    return (ts, name)
+
+def fmt_ts(ts):
+    return f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}"
+
+def file_list():
+    scan()
+    rows = q("""SELECT f.id, f.path, f.mtime, f.done, p.pos FROM files f
+                LEFT JOIN progress p ON p.file_id=f.id""")
+    rows = [r for r in rows if pathlib.Path(r["path"]).exists()]
+    rows.sort(key=lambda r: order_key(r["path"], r["mtime"]), reverse=True)
+    out = []
+    for r in rows:
+        ts, name = order_key(r["path"], r["mtime"])
+        out.append({"id": r["id"], "name": name, "ts": fmt_ts(ts), "pos": r["pos"] or 0,
+                    "done": bool(r["done"]),
+                    "recording": time.time() - r["mtime"] < RECORDING_SEC})
+    return out
+
+def next_file(fid):
+    scan()
+    rows = [r for r in q("SELECT id, path, mtime FROM files")
+            if pathlib.Path(r["path"]).exists() and time.time() - r["mtime"] >= RECORDING_SEC]
+    rows.sort(key=lambda r: order_key(r["path"], r["mtime"]))
+    ids = [r["id"] for r in rows]
+    if fid in ids:
+        i = ids.index(fid)
+        return None if i + 1 >= len(ids) else {"id": rows[i+1]["id"], "name": pathlib.Path(rows[i+1]["path"]).name}
+    cur = q("SELECT path, mtime FROM files WHERE id=?", (fid,))
+    if not cur: return None
+    k = order_key(cur[0]["path"], cur[0]["mtime"])
+    for r in rows:
+        if order_key(r["path"], r["mtime"]) > k:
+            return {"id": r["id"], "name": pathlib.Path(r["path"]).name}
+    return None
 
 def search(query, limit=50):
     if len(query) >= 3:
@@ -50,12 +142,36 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/search":
             v = parse_qs(u.query).get("query", [""])[0].strip()
             self.send_json(search(v) if v else [])
+        elif u.path == "/api/files":
+            self.send_json(file_list())
+        elif u.path == "/api/recent":
+            rows = q("""SELECT f.id, f.path, p.pos FROM progress p
+                        JOIN files f ON f.id=p.file_id
+                        ORDER BY p.updated DESC LIMIT 10""")
+            for r in rows:
+                r["name"] = pathlib.Path(r["path"]).name; del r["path"]
+            self.send_json(rows)
+        elif m := re.fullmatch(r"/api/next/(\d+)", u.path):
+            self.send_json(next_file(int(m[1])))
         elif m := re.fullmatch(r"/api/transcript/(\d+)", u.path):
             self.send_json(q("SELECT start, text FROM segs WHERE file_id=? ORDER BY start", (int(m[1]),)))
         elif m := re.fullmatch(r"/audio/(\d+)", u.path):
             self.audio(int(m[1]))
         else:
             self.send_error(404)
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/progress":
+            return self.send_error(404)
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            d = json.loads(self.rfile.read(n))
+            w("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
+                 ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
+              (int(d["id"]), float(d["pos"])))
+        except Exception:
+            return self.send_error(400)
+        self.send_response(204); self.end_headers()
 
     def audio(self, fid):
         r = q("SELECT path FROM files WHERE id=?", (fid,))
@@ -89,5 +205,5 @@ class H(BaseHTTPRequestHandler):
             pass
 
 if __name__ == "__main__":
-    print(f"http://{HOST}:{PORT}")
+    print(f"http://{HOST}:{PORT}  (RADIO_DIR={ROOT}, DB={DB})")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

@@ -10,15 +10,25 @@ DEVICE = os.environ.get("WHISPER_DEVICE", "cpu")
 COMPUTE = os.environ.get("WHISPER_COMPUTE", "int8")
 EXTS = {e.strip().lower() for e in os.environ.get(
     "RADIO_EXTS", ".mp3,.m4a,.mp4,.aac,.wav,.flac,.ogg,.opus,.mkv,.webm").split(",")}
-SETTLE_SEC = 300  # 更新から5分以内(録音中)は無視
+SETTLE_SEC = 300
+
+def ensure_schema(con):
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS files(
+      id INTEGER PRIMARY KEY, path TEXT UNIQUE, mtime REAL, size INTEGER);
+    CREATE VIRTUAL TABLE IF NOT EXISTS segs USING fts5(
+      text, file_id UNINDEXED, start UNINDEXED, tokenize='trigram');
+    CREATE TABLE IF NOT EXISTS progress(
+      file_id INTEGER PRIMARY KEY, pos REAL, updated REAL);
+    """)
+    cols = [r[1] for r in con.execute("PRAGMA table_info(files)")]
+    if "done" not in cols:  # 旧版DBは文字起こし済みのものだけ登録されていた
+        con.execute("ALTER TABLE files ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
+        con.execute("UPDATE files SET done=1")
+    con.commit()
 
 db = sqlite3.connect(DB)
-db.executescript("""
-CREATE TABLE IF NOT EXISTS files(
-  id INTEGER PRIMARY KEY, path TEXT UNIQUE, mtime REAL, size INTEGER);
-CREATE VIRTUAL TABLE IF NOT EXISTS segs USING fts5(
-  text, file_id UNINDEXED, start UNINDEXED, tokenize='trigram');
-""")
+ensure_schema(db)
 
 targets = sorted(p for p in ROOT.rglob("*") if p.is_file() and p.suffix.lower() in EXTS)
 model = None
@@ -26,8 +36,8 @@ for p in targets:
     st = p.stat()
     if time.time() - st.st_mtime < SETTLE_SEC:
         continue
-    row = db.execute("SELECT mtime,size FROM files WHERE path=?", (str(p),)).fetchone()
-    if row == (st.st_mtime, st.st_size):
+    row = db.execute("SELECT mtime,size,done FROM files WHERE path=?", (str(p),)).fetchone()
+    if row and row[0] == st.st_mtime and row[1] == st.st_size and row[2] == 1:
         continue
     try:
         if model is None:
@@ -38,8 +48,8 @@ for p in targets:
     except Exception as e:
         print("FAILED:", p, e, flush=True)
         continue
-    db.execute("INSERT INTO files(path,mtime,size) VALUES(?,?,?) "
-               "ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size",
+    db.execute("INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,1) "
+               "ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size, done=1",
                (str(p), st.st_mtime, st.st_size))
     fid = db.execute("SELECT id FROM files WHERE path=?", (str(p),)).fetchone()[0]
     db.execute("DELETE FROM segs WHERE file_id=?", (fid,))

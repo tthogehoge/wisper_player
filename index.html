@@ -2,44 +2,229 @@
 <html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ラジオ検索</title>
 <style>
-body{font-family:sans-serif;max-width:800px;margin:0 auto;padding:0 8px}
-#top{position:sticky;top:0;background:#fff;padding:8px 0}
-#player{width:100%;max-height:240px}#q{width:100%;box-sizing:border-box;font-size:1.1em;padding:6px}
-li{cursor:pointer;padding:6px;list-style:none;border-bottom:1px solid #eee}
-li:hover{background:#f0f0f0}ul{padding:0}mark{background:#ffe066}
-small{color:#666}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:sans-serif;font-size:14px}
+#app{display:flex;height:100vh;height:100dvh}
+#left{width:360px;min-width:260px;border-right:1px solid #ddd;display:flex;flex-direction:column}
+#right{flex:1;min-width:0;display:flex;flex-direction:column;padding:8px}
+#lhead{padding:8px;border-bottom:1px solid #eee}
+#q{width:100%;font-size:1.05em;padding:6px}
+#lopts{margin-top:4px;font-size:.85em;color:#555;display:flex;justify-content:space-between}
+#lbody{flex:1;overflow-y:auto}
+ul{padding:0;margin:0}
+li{cursor:pointer;padding:6px 8px;list-style:none;border-bottom:1px solid #eee}
+li:hover{background:#f0f0f0}
+li.curfile{background:#dbeafe}
+li.rec{color:#999;cursor:default}
+.ts{color:#666;font-size:.85em}
+.name{word-break:break-all}
+.badge{font-size:.75em;margin-left:6px;padding:0 4px;border-radius:3px}
+.b-done{background:#dcfce7;color:#166534}
+.b-wait{background:#fef3c7;color:#92400e}
+.b-pos{color:#b45309}
+mark{background:#ffe066}
+#now{margin:2px 0 6px;color:#333;font-weight:bold;word-break:break-all}
+#player{width:100%;max-height:30vh;background:#000}
+#opts{margin:6px 0;font-size:.9em}
+#trhead{margin:6px 0 4px;font-weight:bold}
+#tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;position:relative}
+.seg{cursor:pointer;padding:3px 4px;line-height:1.6}
+.seg:hover{background:#f0f0f0}
+.seg.cur{background:#dbeafe}
+.seg time{color:#888;font-size:.8em;margin-right:6px}
+.muted{color:#777;padding:8px}
+@media (max-width:700px){
+  #app{flex-direction:column-reverse}
+  #left{width:100%;height:42%;border-right:0;border-top:1px solid #ddd}
+  #right{height:58%;flex:none}
+}
 </style>
-<div id="top">
-  <video id="player" controls playsinline></video>
-  <input id="q" placeholder="キーワードで検索" autofocus>
+<div id="app">
+  <div id="left">
+    <div id="lhead">
+      <input id="q" placeholder="キーワードで検索 (空欄で一覧)">
+      <div id="lopts">
+        <span id="cnt"></span>
+        <label><input type="checkbox" id="asc"> 古い順</label>
+      </div>
+    </div>
+    <div id="lbody"><ul id="list"></ul></div>
+  </div>
+  <div id="right">
+    <div id="now">&nbsp;</div>
+    <video id="player" controls playsinline></video>
+    <div id="opts">
+      <label><input type="checkbox" id="auto" checked> 終わったら次(日時順)を連続再生</label>
+      <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
+    </div>
+    <div id="trhead">文字起こし</div>
+    <div id="tr"><div class="muted">左の一覧からファイルを選んでください</div></div>
+  </div>
 </div>
-<ul id="res"></ul>
 <script>
-const p=document.getElementById('player'), res=document.getElementById('res');
+const $=id=>document.getElementById(id);
+const p=$('player'), list=$('list'), now=$('now'), cnt=$('cnt'), tr=$('tr'),
+      autoChk=$('auto'), followChk=$('follow'), ascChk=$('asc'), qbox=$('q'), lbody=$('lbody');
 const fmt=s=>new Date(s*1000).toISOString().substr(11,8);
-function play(id,start){
+let curId=null, lastSent=0, advancing=false;
+let segs=[], segEls=[], curIdx=-1, trId=null;
+let fileData=[], mode='files';
+
+const fileOf=id=>fileData.find(f=>f.id===id);
+
+function markCurFile(scroll){
+  list.querySelectorAll('li.curfile').forEach(e=>e.classList.remove('curfile'));
+  if(mode!=='files')return;
+  const el=list.querySelector(`li[data-id="${curId}"]`);
+  if(el){el.classList.add('curfile'); if(scroll)el.scrollIntoView({block:'nearest'})}
+}
+async function loadFiles(){
+  fileData=await (await fetch('/api/files')).json();
+  if(mode==='files')renderFiles();
+  const f=fileOf(curId);
+  if(f&&f.done&&!segs.length&&trId===curId){trId=null;loadTranscript(curId)}
+}
+function badge(text,cls){
+  const b=document.createElement('span'); b.className='badge '+cls; b.textContent=text; return b;
+}
+function renderFiles(){
+  const arr=ascChk.checked?[...fileData].reverse():fileData;
+  cnt.textContent=`${arr.length}件`;
+  list.innerHTML='';
+  if(!arr.length)list.innerHTML='<div class="muted">ファイルがありません</div>';
+  arr.forEach(f=>{
+    const li=document.createElement('li'); li.dataset.id=f.id;
+    const ts=document.createElement('div'); ts.className='ts'; ts.textContent=f.ts;
+    ts.appendChild(f.done?badge('文字起こし済','b-done'):badge('未','b-wait'));
+    if(f.recording)ts.appendChild(badge('録音中?','b-wait'));
+    if(f.pos>5)ts.appendChild(badge('▶ '+fmt(f.pos),'b-pos'));
+    const n=document.createElement('div'); n.className='name'; n.textContent=f.name;
+    li.append(ts,n);
+    if(f.recording){li.classList.add('rec')}
+    else li.onclick=()=>play(f.id,f.pos>5?f.pos:0,f.name);
+    list.appendChild(li);
+  });
+  markCurFile(false);
+}
+ascChk.onchange=()=>{if(mode==='files')renderFiles()};
+
+async function loadTranscript(id){
+  if(trId===id)return;
+  trId=id; segs=[]; segEls=[]; curIdx=-1;
+  tr.innerHTML='<div class="muted">読み込み中…</div>';
+  const data=await (await fetch('/api/transcript/'+id)).json();
+  if(trId!==id)return;
+  segs=data; tr.innerHTML='';
+  if(!data.length){
+    const f=fileOf(id);
+    tr.innerHTML='<div class="muted">'+((f&&!f.done)?'文字起こし待ちです(完了すると自動で表示されます)':'文字起こしがありません')+'</div>';
+    return;
+  }
+  const frag=document.createDocumentFragment();
+  data.forEach(s=>{
+    const d=document.createElement('div'); d.className='seg';
+    const t=document.createElement('time'); t.textContent=fmt(s.start);
+    d.append(t,document.createTextNode(s.text));
+    d.onclick=()=>{p.currentTime=s.start;p.play()};
+    frag.appendChild(d); segEls.push(d);
+  });
+  tr.appendChild(frag);
+  updateCur(true);
+}
+function findIdx(t){
+  let lo=0,hi=segs.length-1,r=-1;
+  while(lo<=hi){const m=(lo+hi)>>1; if(segs[m].start<=t){r=m;lo=m+1}else hi=m-1}
+  return r;
+}
+function updateCur(force){
+  if(!segs.length)return;
+  const i=findIdx(p.currentTime||0);
+  if(i===curIdx&&!force)return;
+  if(curIdx>=0&&segEls[curIdx])segEls[curIdx].classList.remove('cur');
+  curIdx=i;
+  if(i<0)return;
+  const el=segEls[i]; el.classList.add('cur');
+  if(followChk.checked){
+    const top=el.offsetTop-tr.offsetTop-tr.clientHeight/3;
+    tr.scrollTo({top:Math.max(0,top),behavior:'smooth'});
+  }
+}
+
+function post(id,pos){
+  return fetch('/api/progress',{method:'POST',keepalive:true,
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({id,pos})});
+}
+function play(id,start,name,auto=true){
+  curId=id; now.textContent=name||'';
+  loadTranscript(id); markCurFile(true);
   const src='/audio/'+id;
-  const go=()=>{p.currentTime=start;p.play()};
+  const go=()=>{p.currentTime=start; if(auto)p.play(); updateCur(true)};
   if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
   else go();
 }
+function save(){
+  if(curId==null||advancing||p.ended||!isFinite(p.currentTime))return;
+  navigator.sendBeacon('/api/progress',
+    new Blob([JSON.stringify({id:curId,pos:p.currentTime})],{type:'application/json'}));
+}
+p.addEventListener('timeupdate',()=>{
+  updateCur(false);
+  if(Date.now()-lastSent>5000){lastSent=Date.now();save()}
+});
+p.addEventListener('seeked',()=>updateCur(false));
+p.addEventListener('pause',save);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+window.addEventListener('pagehide',save);
+
+p.addEventListener('ended',async()=>{
+  if(curId==null)return;
+  advancing=true;
+  const finished=curId;
+  try{
+    await post(finished,0);
+    if(autoChk.checked){
+      const n=await (await fetch('/api/next/'+finished)).json();
+      if(n) play(n.id,0,n.name);
+    }
+    loadFiles();
+  }finally{advancing=false}
+});
+
+async function init(){
+  await loadFiles();
+  const r=await (await fetch('/api/recent')).json();
+  if(r.length&&curId==null){
+    curId=r[0].id; now.textContent=r[0].name; p.src='/audio/'+r[0].id;
+    loadTranscript(r[0].id); markCurFile(true);
+    p.addEventListener('loadedmetadata',()=>{p.currentTime=r[0].pos;updateCur(true)},{once:true});
+  }
+}
+init();
+setInterval(loadFiles,30000);
+
 let t;
-document.getElementById('q').oninput=e=>{
+qbox.oninput=e=>{
   clearTimeout(t);
   t=setTimeout(async()=>{
     const v=e.target.value.trim();
-    if(!v){res.innerHTML='';return}
+    if(!v){mode='files';renderFiles();return}
+    mode='search';
     const r=await (await fetch('/api/search?query='+encodeURIComponent(v))).json();
-    res.innerHTML=r.length?'':'<li>該当なし</li>';
+    cnt.textContent=`検索結果 ${r.length}件`;
+    list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
     r.forEach(x=>{
       const li=document.createElement('li');
-      const name=document.createElement('b'); name.textContent=x.name;
-      const time=document.createElement('small'); time.textContent=' '+fmt(x.start);
+      const name=document.createElement('div'); name.className='name';
+      const b=document.createElement('b'); b.textContent=x.name;
+      const time=document.createElement('span'); time.className='ts'; time.textContent='  '+fmt(x.start);
+      name.append(b,time);
       const sn=document.createElement('div'); sn.innerHTML=x.snip;
-      li.append(name,time,sn);
-      li.onclick=()=>play(x.id,x.start);
-      res.appendChild(li);
+      li.append(name,sn);
+      li.onclick=()=>play(x.id,x.start,x.name);
+      list.appendChild(li);
     });
+    lbody.scrollTop=0;
   },300);
 };
 </script>

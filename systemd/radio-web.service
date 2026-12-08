@@ -4,6 +4,7 @@ Description=Radio search web
 [Service]
 User=CHANGE_ME
 WorkingDirectory=/opt/radio-search
+Environment=RADIO_DIR=/data/radio
 Environment=RADIO_DB=/opt/radio-search/transcripts.db
 Environment=HOST=0.0.0.0
 ExecStart=/opt/radio-search/venv/bin/python app.py
