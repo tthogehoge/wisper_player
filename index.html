@@ -25,7 +25,7 @@ li.rec{color:#999;cursor:default}
 .b-pos{color:#b45309}
 mark{background:#ffe066}
 #now{margin:2px 0 6px;color:#333;font-weight:bold;word-break:break-all}
-#player{width:100%;max-height:30vh;background:#000}
+#player{width:100%;height:40px}
 #opts{margin:6px 0;font-size:.9em}
 #trhead{margin:6px 0 4px;font-weight:bold}
 #tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;position:relative}
@@ -53,7 +53,7 @@ mark{background:#ffe066}
   </div>
   <div id="right">
     <div id="now">&nbsp;</div>
-    <video id="player" controls playsinline></video>
+    <audio id="player" controls preload="metadata"></audio>
     <div id="opts">
       <label><input type="checkbox" id="auto" checked> 終わったら次(日時順)を連続再生</label>
       <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
