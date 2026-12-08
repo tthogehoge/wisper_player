@@ -3,7 +3,11 @@
 import os, sqlite3, time, pathlib
 from faster_whisper import WhisperModel
 
-ROOT = pathlib.Path(os.environ.get("RADIO_DIR", "/data/radio"))
+def _parse_roots(env_val: str):
+    parts = [p.strip() for p in env_val.replace(";", ":").split(":") if p.strip()]
+    return [pathlib.Path(p) for p in (parts or ["/data/radio"])]
+
+ROOTS = _parse_roots(os.environ.get("RADIO_DIR", "/data/radio"))
 DB = os.environ.get("RADIO_DB", "transcripts.db")
 MODEL = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 DEVICE = os.environ.get("WHISPER_DEVICE", "cpu")
@@ -30,7 +34,10 @@ def ensure_schema(con):
 db = sqlite3.connect(DB)
 ensure_schema(db)
 
-targets = sorted(p for p in ROOT.rglob("*") if p.is_file() and p.suffix.lower() in EXTS)
+targets = sorted(
+    p for root in ROOTS if root.is_dir()
+    for p in root.rglob("*") if p.is_file() and p.suffix.lower() in EXTS
+)
 model = None
 for p in targets:
     st = p.stat()

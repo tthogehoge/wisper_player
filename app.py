@@ -4,7 +4,12 @@ import os, sqlite3, json, pathlib, re, mimetypes, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-ROOT = pathlib.Path(os.environ.get("RADIO_DIR", "/data/radio"))   # indexer.py と同じ値にすること
+def _parse_roots(env_val: str):
+    """RADIO_DIR を : 区切りで複数ルートに。空要素は無視。後方互換で単一パスも可。"""
+    parts = [p.strip() for p in env_val.replace(";", ":").split(":") if p.strip()]
+    return [pathlib.Path(p) for p in (parts or ["/data/radio"])]
+
+ROOTS = _parse_roots(os.environ.get("RADIO_DIR", "/data/radio"))  # indexer.py と同じ値にすること
 DB = os.environ.get("RADIO_DB", "transcripts.db")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
@@ -46,24 +51,28 @@ _c = sqlite3.connect(DB); ensure_schema(_c); _c.close()
 
 _last_scan = 0.0
 def scan():
-    """フォルダ内の新規/変更ファイルを一覧用に登録する(文字起こし前でもOK)。"""
+    """各ルートフォルダ内の新規/変更ファイルを一覧用に登録する(文字起こし前でもOK)。"""
     global _last_scan
-    if time.time() - _last_scan < 10 or not ROOT.is_dir():
+    if time.time() - _last_scan < 10:
+        return
+    roots = [r for r in ROOTS if r.is_dir()]
+    if not roots:
         return
     _last_scan = time.time()
     con = sqlite3.connect(DB)
     try:
         ex = {r[0]: (r[1], r[2]) for r in con.execute("SELECT path,mtime,size FROM files")}
-        for p in ROOT.rglob("*"):
-            if not (p.is_file() and p.suffix.lower() in EXTS):
-                continue
-            st = p.stat(); k = str(p)
-            if k not in ex:
-                con.execute("INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,0)",
-                            (k, st.st_mtime, st.st_size))
-            elif ex[k] != (st.st_mtime, st.st_size):
-                con.execute("UPDATE files SET mtime=?, size=?, done=0 WHERE path=?",
-                            (st.st_mtime, st.st_size, k))
+        for root in roots:
+            for p in root.rglob("*"):
+                if not (p.is_file() and p.suffix.lower() in EXTS):
+                    continue
+                st = p.stat(); k = str(p)
+                if k not in ex:
+                    con.execute("INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,0)",
+                                (k, st.st_mtime, st.st_size))
+                elif ex[k] != (st.st_mtime, st.st_size):
+                    con.execute("UPDATE files SET mtime=?, size=?, done=0 WHERE path=?",
+                                (st.st_mtime, st.st_size, k))
         con.commit()
     finally:
         con.close()
@@ -205,5 +214,6 @@ class H(BaseHTTPRequestHandler):
             pass
 
 if __name__ == "__main__":
-    print(f"http://{HOST}:{PORT}  (RADIO_DIR={ROOT}, DB={DB})")
+    roots_s = ":".join(str(r) for r in ROOTS)
+    print(f"http://{HOST}:{PORT}  (RADIO_DIR={roots_s}, DB={DB})")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

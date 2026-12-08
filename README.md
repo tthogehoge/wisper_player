@@ -24,11 +24,19 @@ SQLite 3.34以降が必要です。requirements.txt は PyAV 19 非互換(metada
 ## 起動
 indexer.py と app.py は **同じ RADIO_DIR / RADIO_DB を、同じカレントディレクトリから** 指定してください
 (パスを文字列で照合するため、相対パスと絶対パスが混在すると別ファイル扱いになります)。
+
+`RADIO_DIR` は単一フォルダ、または `:` 区切りで複数フォルダを指定できます
+(例: `/data/radio:/data/archive`)。
 ```
 export RADIO_DIR=/data/radio RADIO_DB=$PWD/transcripts.db
 python app.py                 # http://127.0.0.1:8000  (一覧は文字起こし前でも表示される)
 python indexer.py             # 文字起こし(別ターミナル/cron/systemd timer)
 HOST=0.0.0.0 python app.py    # LAN公開(認証なし。LAN/VPN内のみ)
+
+# 複数フォルダ
+export RADIO_DIR=/data/radio:/data/archive
+python app.py
+python indexer.py
 ```
 GPU: `WHISPER_DEVICE=cuda WHISPER_COMPUTE=float16` / CPUが遅い: `WHISPER_MODEL=medium`
 HFトークン警告は無視可(`HF_TOKEN` 設定で解消、取得後は `HF_HUB_OFFLINE=1` も可)。
