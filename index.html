@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ラジオ検索</title>
+<style>
+body{font-family:sans-serif;max-width:800px;margin:0 auto;padding:0 8px}
+#top{position:sticky;top:0;background:#fff;padding:8px 0}
+#player{width:100%}#q{width:100%;box-sizing:border-box;font-size:1.1em;padding:6px}
+li{cursor:pointer;padding:6px;list-style:none;border-bottom:1px solid #eee}
+li:hover{background:#f0f0f0}ul{padding:0}mark{background:#ffe066}
+small{color:#666}
+</style>
+<div id="top">
+  <audio id="player" controls></audio>
+  <input id="q" placeholder="キーワードで検索" autofocus>
+</div>
+<ul id="res"></ul>
+<script>
+const p=document.getElementById('player'), res=document.getElementById('res');
+const fmt=s=>new Date(s*1000).toISOString().substr(11,8);
+function play(id,start){
+  const src='/audio/'+id;
+  const go=()=>{p.currentTime=start;p.play()};
+  if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
+  else go();
+}
+let t;
+document.getElementById('q').oninput=e=>{
+  clearTimeout(t);
+  t=setTimeout(async()=>{
+    const v=e.target.value.trim();
+    if(!v){res.innerHTML='';return}
+    const r=await (await fetch('/api/search?query='+encodeURIComponent(v))).json();
+    res.innerHTML=r.length?'':'<li>該当なし</li>';
+    r.forEach(x=>{
+      const li=document.createElement('li');
+      const name=document.createElement('b'); name.textContent=x.name;
+      const time=document.createElement('small'); time.textContent=' '+fmt(x.start);
+      const sn=document.createElement('div'); sn.innerHTML=x.snip;
+      li.append(name,time,sn);
+      li.onclick=()=>play(x.id,x.start);
+      res.appendChild(li);
+    });
+  },300);
+};
+</script>
+</html>

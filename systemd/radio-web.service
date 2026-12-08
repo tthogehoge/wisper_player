@@ -1,0 +1,13 @@
+[Unit]
+Description=Radio search web
+
+[Service]
+User=CHANGE_ME
+WorkingDirectory=/opt/radio-search
+Environment=RADIO_DB=/opt/radio-search/transcripts.db
+Environment=HOST=0.0.0.0
+ExecStart=/opt/radio-search/venv/bin/python app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

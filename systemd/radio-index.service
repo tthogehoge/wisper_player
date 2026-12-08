@@ -1,0 +1,10 @@
+[Unit]
+Description=Radio transcribe indexer
+
+[Service]
+Type=oneshot
+User=CHANGE_ME
+WorkingDirectory=/opt/radio-search
+Environment=RADIO_DIR=/data/radio
+Environment=RADIO_DB=/opt/radio-search/transcripts.db
+ExecStart=/opt/radio-search/venv/bin/python indexer.py
