@@ -35,6 +35,10 @@ mark{background:#ffe066}
 #player-pane{flex:none;padding:8px;border-bottom:1px solid #ddd;background:#fafafa}
 #now{margin:0 0 6px;color:#333;font-weight:bold;word-break:break-all}
 #now .label{font-weight:normal;color:#888;font-size:.85em;margin-right:4px}
+#now-name{cursor:pointer;text-decoration:underline;text-decoration-color:#94a3b8;text-underline-offset:2px}
+#now-name:hover{color:#1d4ed8;text-decoration-color:#1d4ed8}
+#now-name.empty{cursor:default;text-decoration:none;color:#333}
+
 #player{width:100%;height:40px}
 #opts{margin:6px 0 0;font-size:.9em}
 #tr-pane{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px}
@@ -94,6 +98,17 @@ const p=$('player'), list=$('list'), nowName=$('now-name'), cnt=$('cnt'), tr=$('
       autoChk=$('auto'), followChk=$('follow'), ascChk=$('asc'), qbox=$('q'), lbody=$('lbody'),
       trTitle=$('tr-title'), trPlay=$('tr-play');
 const fmt=s=>new Date(s*1000).toISOString().substr(11,8);
+function setNowName(name){
+  const t=name||'';
+  nowName.textContent=t||'\u00a0';
+  nowName.classList.toggle('empty', !t.trim());
+}
+nowName.addEventListener('click',()=>{
+  if(playId==null)return;
+  const name=nowName.textContent.trim();
+  viewFile(playId, name||undefined);
+});
+
 let playId=null, viewId=null, lastSent=0, advancing=false;
 let segs=[], segEls=[], curIdx=-1, trId=null;
 let fileData=[], mode='files';
@@ -241,7 +256,7 @@ function post(id,pos){
 
 function play(id,start,name,auto=true){
   playId=id;
-  nowName.textContent=name||fileOf(id)?.name||'';
+  setNowName(name||fileOf(id)?.name||'');
   // 再生開始時は文字起こしも同じファイルに合わせ、行シークを有効化
   viewId=id;
   trTitle.textContent=name||fileOf(id)?.name||('#'+id);
@@ -292,7 +307,7 @@ async function init(){
   if(r.length&&playId==null){
     // 前回位置をセットするだけ（自動再生はしない）
     playId=r[0].id;
-    nowName.textContent=r[0].name;
+    setNowName(r[0].name);
     p.src='/audio/'+r[0].id;
     viewFile(r[0].id, r[0].name);
     markList(true,false);
