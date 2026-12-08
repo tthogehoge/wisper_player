@@ -139,20 +139,36 @@ def search(query, limit=50):
     return rows
 
 class H(BaseHTTPRequestHandler):
+    def _safe_write(self, body: bytes = b""):
+        """クライアント切断は無視(Broken pipe のトレースを出さない)。"""
+        try:
+            if body:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def send_json(self, obj):
         b = json.dumps(obj, ensure_ascii=False).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers(); self.wfile.write(b)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self._safe_write(b)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == "/":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(HTML)))
-            self.end_headers(); self.wfile.write(HTML)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(HTML)))
+                self.end_headers()
+                self._safe_write(HTML)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
         elif u.path == "/api/search":
             v = parse_qs(u.query).get("query", [""])[0].strip()
             self.send_json(search(v) if v else [])
@@ -188,7 +204,10 @@ class H(BaseHTTPRequestHandler):
               (int(d["id"]), float(d["pos"])))
         except Exception:
             return self.send_error(400)
-        self.send_response(204); self.end_headers()
+        try:
+            self.send_response(204); self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def audio(self, fid):
         r = q("SELECT path FROM files WHERE id=?", (fid,))
