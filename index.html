@@ -4,13 +4,13 @@
 <style>
 body{font-family:sans-serif;max-width:800px;margin:0 auto;padding:0 8px}
 #top{position:sticky;top:0;background:#fff;padding:8px 0}
-#player{width:100%}#q{width:100%;box-sizing:border-box;font-size:1.1em;padding:6px}
+#player{width:100%;max-height:240px}#q{width:100%;box-sizing:border-box;font-size:1.1em;padding:6px}
 li{cursor:pointer;padding:6px;list-style:none;border-bottom:1px solid #eee}
 li:hover{background:#f0f0f0}ul{padding:0}mark{background:#ffe066}
 small{color:#666}
 </style>
 <div id="top">
-  <audio id="player" controls></audio>
+  <video id="player" controls playsinline></video>
   <input id="q" placeholder="キーワードで検索" autofocus>
 </div>
 <ul id="res"></ul>

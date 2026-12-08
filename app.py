@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """標準ライブラリのみの検索+再生サーバー(一人用・LAN内向け)。"""
-import os, sqlite3, json, pathlib, re
+import os, sqlite3, json, pathlib, re, mimetypes
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -8,6 +8,8 @@ DB = os.environ.get("RADIO_DB", "transcripts.db")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
 HTML = (pathlib.Path(__file__).parent / "index.html").read_bytes()
+MIME = {".m4a": "audio/mp4", ".mp4": "video/mp4", ".aac": "audio/aac",
+        ".opus": "audio/ogg", ".flac": "audio/flac", ".mkv": "video/x-matroska"}
 
 def q(sql, args=()):
     con = sqlite3.connect(DB); con.row_factory = sqlite3.Row
@@ -60,6 +62,7 @@ class H(BaseHTTPRequestHandler):
         if not r: return self.send_error(404)
         p = pathlib.Path(r[0]["path"])
         if not p.exists(): return self.send_error(404)
+        ctype = MIME.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         size = p.stat().st_size
         start, end = 0, size - 1
         rng = self.headers.get("Range")
@@ -71,7 +74,7 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
             self.send_response(200)
-        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
