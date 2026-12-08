@@ -28,6 +28,11 @@ def ensure_schema(con):
       text, file_id UNINDEXED, start UNINDEXED, tokenize='trigram');
     CREATE TABLE IF NOT EXISTS progress(
       file_id INTEGER PRIMARY KEY, pos REAL, updated REAL);
+    CREATE TABLE IF NOT EXISTS summaries(
+      file_id INTEGER PRIMARY KEY,
+      text TEXT NOT NULL,
+      src_hash TEXT NOT NULL,
+      updated REAL NOT NULL);
     """)
     cols = [r[1] for r in con.execute("PRAGMA table_info(files)")]
     if "done" not in cols:  # 旧版DBは文字起こし済みのものだけ登録されていた
@@ -164,6 +169,9 @@ class H(BaseHTTPRequestHandler):
             self.send_json(next_file(int(m[1])))
         elif m := re.fullmatch(r"/api/transcript/(\d+)", u.path):
             self.send_json(q("SELECT start, text FROM segs WHERE file_id=? ORDER BY start", (int(m[1]),)))
+        elif m := re.fullmatch(r"/api/summary/(\d+)", u.path):
+            rows = q("SELECT text, updated FROM summaries WHERE file_id=?", (int(m[1]),))
+            self.send_json(rows[0] if rows else None)
         elif m := re.fullmatch(r"/audio/(\d+)", u.path):
             self.audio(int(m[1]))
         else:

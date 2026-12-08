@@ -1,0 +1,12 @@
+[Unit]
+Description=Radio transcript summarizer
+
+[Service]
+Type=oneshot
+User=CHANGE_ME
+WorkingDirectory=/opt/radio-search
+Environment=RADIO_DB=/opt/radio-search/transcripts.db
+Environment=SUMMARY_API_BASE=http://127.0.0.1:11434/v1
+Environment=SUMMARY_MODEL=qwen2.5:7b
+Environment=SUMMARY_API_KEY=ollama
+ExecStart=/opt/radio-search/venv/bin/python summarizer.py

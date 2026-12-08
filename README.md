@@ -68,6 +68,28 @@ python podcast_dl.py --feeds feeds.txt
 既所持はスキップ(`.podcast_dl_seen` の GUID、または同じ日時14桁で始まる既存ファイル)。
 systemd 例: `systemd/radio-podcast.*` を配置して timer を有効化。
 
+
+## 要約 (summarizer.py)
+文字起こし済みファイルを OpenAI 互換 API で要約し DB に保存します(indexer と同様のバッチ)。
+
+```
+# Ollama 例
+export RADIO_DB=$PWD/transcripts.db
+export SUMMARY_API_BASE=http://127.0.0.1:11434/v1
+export SUMMARY_MODEL=qwen2.5:7b
+export SUMMARY_API_KEY=ollama
+python summarizer.py
+
+# OpenAI 例
+export SUMMARY_API_BASE=https://api.openai.com/v1
+export SUMMARY_API_KEY=sk-...
+export SUMMARY_MODEL=gpt-4o-mini
+python summarizer.py
+```
+
+文字起こし本文のハッシュが変わったときだけ再要約します。UI の文字起こし上部に表示されます。
+systemd 例: `systemd/radio-summary.*`
+
 ## 注意
 - ファイル一覧は10秒に1回までフォルダを走査して更新します。
 - スマホのバックグラウンドでは、ブラウザの制限で連続再生が止まることがあります。

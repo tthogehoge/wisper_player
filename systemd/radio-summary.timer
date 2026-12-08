@@ -1,0 +1,9 @@
+[Unit]
+Description=Run transcript summarizer periodically
+
+[Timer]
+OnCalendar=*-*-* *:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

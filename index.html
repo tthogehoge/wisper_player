@@ -47,6 +47,10 @@ mark{background:#ffe066}
 .seg.cur{background:#dbeafe}
 .seg time{color:#888;font-size:.8em;margin-right:6px}
 .muted{color:#777;padding:8px}
+#summary{flex:none;max-height:30%;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:8px;margin-bottom:6px;background:#f8fafc;white-space:pre-wrap;line-height:1.5;display:none}
+#summary.show{display:block}
+#summary .sh{font-weight:bold;margin-bottom:4px;color:#334155;font-size:.9em}
+
 @media (max-width:700px){
   #app{flex-direction:column-reverse}
   #left{width:100%;height:42%;border-right:0;border-top:1px solid #ddd}
@@ -79,13 +83,14 @@ mark{background:#ffe066}
         <span class="title" id="tr-title">—</span>
         <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
       </div>
+      <div id="summary"></div>
       <div id="tr"><div class="muted">左の一覧からファイルを選んでください（名前クリック=表示、▶=再生）</div></div>
     </div>
   </div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
-const p=$('player'), list=$('list'), nowName=$('now-name'), cnt=$('cnt'), tr=$('tr'),
+const p=$('player'), list=$('list'), nowName=$('now-name'), cnt=$('cnt'), tr=$('tr'), summaryBox=$('summary'),
       autoChk=$('auto'), followChk=$('follow'), ascChk=$('asc'), qbox=$('q'), lbody=$('lbody'),
       trTitle=$('tr-title'), trPlay=$('tr-play');
 const fmt=s=>new Date(s*1000).toISOString().substr(11,8);
@@ -168,10 +173,23 @@ function viewFile(id, name){
   loadTranscript(id);
 }
 
+async function loadSummary(id){
+  summaryBox.classList.remove('show');
+  summaryBox.innerHTML='';
+  try{
+    const s=await (await fetch('/api/summary/'+id)).json();
+    if(trId!==id)return;
+    if(s&&s.text){
+      summaryBox.innerHTML='<div class="sh">要約</div>'+s.text.replace(/[&<>]/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;' }[c]));
+      summaryBox.classList.add('show');
+    }
+  }catch(_){}
+}
 async function loadTranscript(id, force=false){
   if(trId===id && !force)return;
   trId=id; segs=[]; segEls=[]; curIdx=-1;
   tr.innerHTML='<div class="muted">読み込み中…</div>';
+  loadSummary(id);
   const data=await (await fetch('/api/transcript/'+id)).json();
   if(trId!==id)return;
   segs=data; tr.innerHTML='';
