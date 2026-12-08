@@ -1,0 +1,10 @@
+[Unit]
+Description=Radio podcast downloader
+
+[Service]
+Type=oneshot
+User=CHANGE_ME
+WorkingDirectory=/opt/radio-search
+Environment=RADIO_DIR=/data/radio
+# Environment=PODCAST_UA=wisper_player/podcast_dl
+ExecStart=/opt/radio-search/venv/bin/python podcast_dl.py --feeds /opt/radio-search/feeds.txt --max 10

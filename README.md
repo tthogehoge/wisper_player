@@ -50,6 +50,21 @@ HFトークン警告は無視可(`HF_TOKEN` 設定で解消、取得後は `HF_H
 sudo systemctl enable --now radio-web.service radio-index.timer
 ```
 
+
+## ポッドキャスト取得
+RSS から日付時刻付きファイル名で `RADIO_DIR` に保存します(追加依存なし)。
+
+```
+export RADIO_DIR=/data/radio
+python podcast_dl.py --max 3 https://example.com/feed.xml
+# 複数: feeds.txt に 1行1URL (#コメント可)。先頭に名前を付けるとプレフィックスになる
+#   番組A https://feed.example/a.xml
+python podcast_dl.py --feeds feeds.txt
+```
+
+ファイル名は `YYYYMMDDhhmmss_タイトル.ext`。再実行時は GUID を `.podcast_dl_seen` に記録して重複を避けます。
+systemd 例: `systemd/radio-podcast.*` を配置して timer を有効化。
+
 ## 注意
 - ファイル一覧は10秒に1回までフォルダを走査して更新します。
 - スマホのバックグラウンドでは、ブラウザの制限で連続再生が止まることがあります。
