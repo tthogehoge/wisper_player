@@ -124,9 +124,13 @@ function markList(scrollPlay, scrollView){
     const el=list.querySelector(`li[data-id="${playId}"]`);
     if(el){el.classList.add('playing'); if(scrollPlay)el.scrollIntoView({block:'nearest'})}
   }
-  if(viewId!=null&&viewId!==playId){
+  if(viewId!=null){
     const el=list.querySelector(`li[data-id="${viewId}"]`);
-    if(el){el.classList.add('viewing'); if(scrollView)el.scrollIntoView({block:'nearest'})}
+    if(el){
+      if(viewId!==playId) el.classList.add('viewing');
+      // 再生中と同じファイルでも、表示切替時は一覧をそこへスクロール
+      if(scrollView) el.scrollIntoView({block:'nearest'});
+    }
   }
 }
 
