@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ポッドキャスト RSS を日付時刻付きファイル名で RADIO_DIR にダウンロードする。
 
-ファイル名: YYYYMMDDhhmmss_タイトル.ext
+ファイル名: YYYYMMDDhhmmss_タイトル.ext  (日時は常に JST=UTC+9)
+  例: 20261204030000_「ムーチャスパエリアスチャーハン」.mp3
   → app.py の日時順ソート(ファイル名中の14桁)にそのまま乗る。
 
 使い方:
@@ -37,11 +38,14 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse, unquote
 
 UA = os.environ.get("PODCAST_UA", "wisper_player/podcast_dl")
 EXTS = {".mp3", ".m4a", ".mp4", ".aac", ".ogg", ".opus", ".wav", ".flac", ".webm"}
+
+# ファイル名の日時は常に日本時間(JST)。実行マシンの TZ に依存しない。
+JST = timezone(timedelta(hours=9), name="JST")
 
 
 def resolve_feed(url: str) -> str:
@@ -100,7 +104,7 @@ def parse_pub(entry: ET.Element) -> datetime:
             t = email.utils.parsedate_to_datetime(raw)
             if t.tzinfo is None:
                 t = t.replace(tzinfo=timezone.utc)
-            return t.astimezone()
+            return t.astimezone(JST)
         except (TypeError, ValueError, IndexError):
             pass
         for fmt in (
@@ -117,10 +121,10 @@ def parse_pub(entry: ET.Element) -> datetime:
                 t = datetime.strptime(s[:26], fmt) if "%z" in fmt else datetime.strptime(s[:19], fmt) if ":" in fmt else datetime.strptime(s[:10], fmt)
                 if t.tzinfo is None:
                     t = t.replace(tzinfo=timezone.utc)
-                return t.astimezone()
+                return t.astimezone(JST)
             except ValueError:
                 continue
-    return datetime.now().astimezone()
+    return datetime.now(JST)
 
 
 def localname(tag: str) -> str:

@@ -64,7 +64,7 @@ python podcast_dl.py "https://podcasts.apple.com/us/podcast/id1651797006"
 python podcast_dl.py --feeds feeds.txt
 ```
 
-ファイル名は `YYYYMMDDhhmmss_タイトル.ext`。
+ファイル名は `YYYYMMDDhhmmss_タイトル.ext`（日時は常に JST）。
 既所持はスキップ(`.podcast_dl_seen` の GUID、または同じ日時14桁で始まる既存ファイル)。
 systemd 例: `systemd/radio-podcast.*` を配置して timer を有効化。
 
