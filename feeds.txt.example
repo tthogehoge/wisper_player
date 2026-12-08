@@ -1,4 +1,5 @@
 # 1行1フィード。# はコメント
 # 名前を付けるとファイル名プレフィックスになる
-# 番組A https://example.com/podcast.xml
-# https://example.com/another.xml
+# Apple Podcasts の番組 URL でも可(自動で RSS を解決)
+ハライチのターン https://podcasts.apple.com/us/podcast/id1651797006
+# https://feeds.megaphone.fm/TBS4550274867

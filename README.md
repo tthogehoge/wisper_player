@@ -57,12 +57,15 @@ RSS から日付時刻付きファイル名で `RADIO_DIR` に保存します(�
 ```
 export RADIO_DIR=/data/radio
 python podcast_dl.py --max 3 https://example.com/feed.xml
+# Apple Podcasts の番組ページ URL も可
+python podcast_dl.py "https://podcasts.apple.com/us/podcast/id1651797006"
 # 複数: feeds.txt に 1行1URL (#コメント可)。先頭に名前を付けるとプレフィックスになる
-#   番組A https://feed.example/a.xml
+#   ハライチのターン https://podcasts.apple.com/us/podcast/id1651797006
 python podcast_dl.py --feeds feeds.txt
 ```
 
-ファイル名は `YYYYMMDDhhmmss_タイトル.ext`。再実行時は GUID を `.podcast_dl_seen` に記録して重複を避けます。
+ファイル名は `YYYYMMDDhhmmss_タイトル.ext`。
+既所持はスキップ(`.podcast_dl_seen` の GUID、または同じ日時14桁で始まる既存ファイル)。
 systemd 例: `systemd/radio-podcast.*` を配置して timer を有効化。
 
 ## 注意

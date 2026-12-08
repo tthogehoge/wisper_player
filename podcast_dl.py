@@ -6,12 +6,18 @@
 
 使い方:
   export RADIO_DIR=/data/radio
-  # 単発
-  python podcast_dl.py https://example.com/feed.xml
+  # RSS または Apple Podcasts の番組 URL
+  python podcast_dl.py https://feeds.example.com/feed.xml
+  python podcast_dl.py "https://podcasts.apple.com/us/podcast/.../id1651797006"
   # 複数フィード(1行1URL。# コメント可。任意で "名前 URL")
   python podcast_dl.py --feeds feeds.txt
-  # 最新 N 件だけ
+  # 最新 N 件だけ(未所持のみ)
   python podcast_dl.py --max 5 https://example.com/feed.xml
+
+既に持っている回はスキップ:
+  - GUID を .podcast_dl_seen に記録
+  - 同じ YYYYMMDDhhmmss で始まるファイルが RADIO_DIR にあればスキップ
+  - 保存先ファイル名が既にあればスキップ
 
 環境変数:
   RADIO_DIR   保存先(複数は : 区切り。先頭の存在するディレクトリを使う)
@@ -22,6 +28,7 @@ from __future__ import annotations
 import argparse
 import email.utils
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -35,6 +42,27 @@ from urllib.parse import urlparse, unquote
 
 UA = os.environ.get("PODCAST_UA", "wisper_player/podcast_dl")
 EXTS = {".mp3", ".m4a", ".mp4", ".aac", ".ogg", ".opus", ".wav", ".flac", ".webm"}
+
+
+def resolve_feed(url: str) -> str:
+    """Apple Podcasts の番組 URL なら iTunes Lookup で feedUrl を解決する。"""
+    m = re.search(r"podcasts\.apple\.com/[^?]*?(?:/id|/podcast/)(\d+)", url) or re.search(r"[?&]id=(\d+)", url)
+    if not m and "podcasts.apple.com" in url:
+        m = re.search(r"/id(\d+)", url)
+    if not m:
+        return url
+    pid = m.group(1)
+    api = f"https://itunes.apple.com/lookup?id={pid}&entity=podcast"
+    req = urllib.request.Request(api, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.loads(r.read().decode())
+    results = data.get("results") or []
+    for row in results:
+        if row.get("feedUrl"):
+            print(f"  apple id={pid} → {row['feedUrl']}", flush=True)
+            return row["feedUrl"]
+    raise SystemExit(f"Apple Podcasts id={pid} の feedUrl が取れませんでした")
+
 
 
 def parse_roots(env_val: str) -> list[pathlib.Path]:
@@ -207,7 +235,20 @@ def save_seen(out: pathlib.Path, seen: set[str]) -> None:
     p.write_text("\n".join(sorted(seen)) + "\n", encoding="utf-8")
 
 
+def existing_ts_prefixes(out: pathlib.Path) -> set[str]:
+    """RADIO_DIR 内の既存ファイル名先頭14桁(日時)を集める。"""
+    found: set[str] = set()
+    for p in out.iterdir():
+        if not p.is_file():
+            continue
+        m = re.match(r"(20\d{12})", p.name)
+        if m:
+            found.add(m.group(1))
+    return found
+
+
 def process_feed(feed_url: str, out: pathlib.Path, max_n: int | None, prefix: str) -> int:
+    feed_url = resolve_feed(feed_url)
     print(f"feed: {feed_url}", flush=True)
     try:
         root = fetch_feed(feed_url)
@@ -215,7 +256,9 @@ def process_feed(feed_url: str, out: pathlib.Path, max_n: int | None, prefix: st
         print(f"  FEED ERROR: {e}", flush=True)
         return 0
     seen = load_seen(out)
+    have_ts = existing_ts_prefixes(out)
     n = 0
+    skipped = 0
     for entry in iter_entries(root):
         if max_n is not None and n >= max_n:
             break
@@ -225,16 +268,18 @@ def process_feed(feed_url: str, out: pathlib.Path, max_n: int | None, prefix: st
         url, ext = enc
         guid = entry_guid(entry, url)
         key = hashlib.sha1(guid.encode()).hexdigest()
-        if key in seen:
-            continue
         title = entry_title(entry)
         pub = parse_pub(entry)
         ts = pub.strftime("%Y%m%d%H%M%S")
         label = sanitize(f"{prefix}{title}" if prefix else title)
         name = f"{ts}_{label}{ext}"
         dest = out / name
-        if dest.exists():
-            dest = out / f"{ts}_{label}_{key[:8]}{ext}"
+        if key in seen or ts in have_ts or dest.exists():
+            if key not in seen:
+                seen.add(key)
+                save_seen(out, seen)
+            skipped += 1
+            continue
         print(f"  get: {name}", flush=True)
         try:
             download(url, dest)
@@ -247,8 +292,9 @@ def process_feed(feed_url: str, out: pathlib.Path, max_n: int | None, prefix: st
             pass
         seen.add(key)
         save_seen(out, seen)
+        have_ts.add(ts)
         n += 1
-    print(f"  downloaded: {n}", flush=True)
+    print(f"  downloaded: {n}, skipped: {skipped}", flush=True)
     return n
 
 
