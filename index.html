@@ -227,7 +227,7 @@ function renderFiles(){
 }
 ascChk.onchange=()=>{if(mode==='files')renderFiles()};
 
-function viewFile(id, name){
+function viewFile(id, name, seekTime){
   viewId=id;
   trTitle.textContent=name||fileOf(id)?.name||('#'+id);
   trPlay.disabled=false;
@@ -236,7 +236,7 @@ function viewFile(id, name){
     play(id, (f&&f.pos>5)?f.pos:0, name||f?.name);
   };
   markList(false,true);
-  loadTranscript(id);
+  loadTranscript(id, false, seekTime);
 }
 
 async function loadSummary(id){
@@ -251,8 +251,11 @@ async function loadSummary(id){
     }
   }catch(_){}
 }
-async function loadTranscript(id, force=false){
-  if(trId===id && !force)return;
+async function loadTranscript(id, force=false, seekTime){
+  if(trId===id && !force){
+    if(seekTime!=null) scrollToTime(seekTime);
+    return;
+  }
   trId=id; segs=[]; segEls=[]; curIdx=-1;
   tr.innerHTML='<div class="muted">読み込み中…</div>';
   loadSummary(id);
@@ -278,7 +281,21 @@ async function loadTranscript(id, force=false){
   });
   tr.appendChild(frag);
   ensureFollowPad();
-  updateCur(true);
+  if(seekTime!=null) scrollToTime(seekTime);
+  else updateCur(true);
+}
+
+// 指定時刻のセグメントへスクロールしハイライト（検索結果クリック用）
+function scrollToTime(t){
+  if(!segs.length)return;
+  const i=findIdx(t);
+  if(i<0)return;
+  if(curIdx>=0&&segEls[curIdx])segEls[curIdx].classList.remove('cur');
+  curIdx=i;
+  const el=segEls[i];
+  el.classList.add('cur');
+  const top=el.offsetTop-tr.clientHeight/3;
+  tr.scrollTo({top:Math.max(0,top),behavior:'smooth'});
 }
 
 // 末尾セグメントを上1/3付近まで持ってこれるよう、#tr 実高さの約6割の余白を付ける。
@@ -405,7 +422,7 @@ qbox.oninput=e=>{
       name.append(b,time);
       const sn=document.createElement('div'); sn.innerHTML=x.snip;
       row.append(name,sn);
-      row.onclick=()=>viewFile(x.id,x.name);
+      row.onclick=()=>viewFile(x.id,x.name,x.start);
       li.append(makePlayBtn('ここから再生',()=>play(x.id,x.start,x.name)), row);
       list.appendChild(li);
     });
