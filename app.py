@@ -13,6 +13,8 @@ ROOTS = _parse_roots(os.environ.get("RADIO_DIR", "/data/radio"))  # indexer.py �
 DB = os.environ.get("RADIO_DB", "transcripts.db")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
+# 設定時のみ POST /api/transcript で X-API-Key を要求(空なら認証なし)
+TRANSCRIPT_API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
 EXTS = {e.strip().lower() for e in os.environ.get(
     "RADIO_EXTS", ".mp3,.m4a,.mp4,.aac,.wav,.flac,.ogg,.opus,.mkv,.webm").split(",")}
 RECORDING_SEC = 300
@@ -194,20 +196,78 @@ class H(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if urlparse(self.path).path != "/api/progress":
-            return self.send_error(404)
+        path = urlparse(self.path).path
+        if path == "/api/progress":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                d = json.loads(self.rfile.read(n))
+                w("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
+                     ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
+                  (int(d["id"]), float(d["pos"])))
+            except Exception:
+                return self.send_error(400)
+            try:
+                self.send_response(204); self.end_headers()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        elif path == "/api/transcript":
+            self.ingest_transcript()
+        else:
+            self.send_error(404)
+
+    def ingest_transcript(self):
+        """他PCで実行した文字起こし結果を取り込む。
+        JSON: {path, mtime?, size?, segments:[{text,start},...]}
+        path は app/indexer が見るパス文字列と一致させること。
+        TRANSCRIPT_API_KEY 設定時はヘッダ X-API-Key が必要。
+        """
+        if TRANSCRIPT_API_KEY:
+            if self.headers.get("X-API-Key", "") != TRANSCRIPT_API_KEY:
+                return self.send_error(401)
         try:
             n = int(self.headers.get("Content-Length", 0))
+            if n <= 0 or n > 50 * 1024 * 1024:
+                return self.send_error(400)
             d = json.loads(self.rfile.read(n))
-            w("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
-                 ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
-              (int(d["id"]), float(d["pos"])))
+            path = str(d["path"]).strip()
+            if not path:
+                return self.send_error(400)
+            segs = d.get("segments") or []
+            if not isinstance(segs, list):
+                return self.send_error(400)
+            texts = []
+            for s in segs:
+                t = (s.get("text") or "").strip()
+                if not t:
+                    continue
+                texts.append((t, float(s.get("start", 0))))
+            mtime = float(d["mtime"]) if d.get("mtime") is not None else time.time()
+            size = int(d["size"]) if d.get("size") is not None else 0
+            p = pathlib.Path(path)
+            if p.is_file():
+                st = p.stat()
+                if d.get("mtime") is None:
+                    mtime = st.st_mtime
+                if d.get("size") is None:
+                    size = st.st_size
         except Exception:
             return self.send_error(400)
+        con = sqlite3.connect(DB)
         try:
-            self.send_response(204); self.end_headers()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+            ensure_schema(con)
+            con.execute(
+                "INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,1) "
+                "ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size, done=1",
+                (path, mtime, size))
+            fid = con.execute("SELECT id FROM files WHERE path=?", (path,)).fetchone()[0]
+            con.execute("DELETE FROM segs WHERE file_id=?", (fid,))
+            con.executemany(
+                "INSERT INTO segs(text,file_id,start) VALUES(?,?,?)",
+                [(t, fid, s) for t, s in texts])
+            con.commit()
+        finally:
+            con.close()
+        self.send_json({"ok": True, "id": fid, "segments": len(texts)})
 
     def audio(self, fid):
         r = q("SELECT path FROM files WHERE id=?", (fid,))

@@ -41,6 +41,36 @@ python indexer.py
 GPU: `WHISPER_DEVICE=cuda WHISPER_COMPUTE=float16` / CPUが遅い: `WHISPER_MODEL=medium`
 HFトークン警告は無視可(`HF_TOKEN` 設定で解消、取得後は `HF_HUB_OFFLINE=1` も可)。
 
+## 他PCで文字起こしして API で送る
+`indexer.py` が重い場合、別マシンで Whisper を回し結果だけを `app.py` に投入できます。
+
+サーバー側 (`app.py`):
+```
+# LAN 公開。任意で API キー
+export HOST=0.0.0.0 TRANSCRIPT_API_KEY=secret
+python app.py
+```
+
+クライアント側 (`remote_index.py`、faster-whisper が必要):
+```
+export APP_URL=http://192.168.1.10:8000
+export RADIO_DIR=/data/radio          # このPCから見える音声パス
+export TRANSCRIPT_API_KEY=secret      # サーバーと同じなら
+# パスがサーバーと違うとき: ローカル接頭辞=サーバー接頭辞 (; 区切りで複数可)
+# export PATH_MAP=/mnt/radio=/data/radio
+python remote_index.py
+```
+
+手動で 1 件だけ送る例 (curl):
+```
+curl -X POST "$APP_URL/api/transcript" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: secret" \
+  -d '{"path":"/data/radio/20240101120000_ep.mp3","mtime":1704067200,"size":12345,
+       "segments":[{"text":"こんにちは","start":0.5},{"text":"今日は","start":2.1}]}'
+```
+`path` はサーバーの `files.path` と同一文字列であること(音声ファイルもサーバーから読めるパス)。
+
 ## DBの移行
 旧版のDB(文字起こし済みだけ登録)はそのまま使えます。起動時に `done` 列を追加し、既存の行を「済」にします。
 
