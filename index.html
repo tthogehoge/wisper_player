@@ -60,11 +60,17 @@ mark{background:#ffe066}
 #summary.show{display:block}
 #summary .sh{font-weight:bold;margin-bottom:4px;color:#334155;font-size:.9em}
 
+#list-toggle{display:none;flex:none;width:2em;height:2em;padding:0;border:1px solid #ccc;
+  border-radius:4px;background:#fff;cursor:pointer;font-size:14px;line-height:1}
+#list-toggle:hover{background:#e0f2fe;border-color:#38bdf8}
 @media (max-width:700px){
   #app{flex-direction:column-reverse}
   #left{width:100%!important;max-width:none;height:42%;border-top:1px solid #ddd}
   #split{display:none}
   #right{height:58%;flex:none}
+  #list-toggle{display:inline-flex;align-items:center;justify-content:center}
+  #app.list-hidden #left{height:0!important;min-height:0;overflow:hidden;border:none;padding:0}
+  #app.list-hidden #right{height:100%;flex:1}
 }
 </style>
 <div id="app">
@@ -94,6 +100,7 @@ mark{background:#ffe066}
         <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
         <span class="label" style="font-weight:normal;color:#888;font-size:.85em">文字起こし</span>
         <span class="title" id="tr-title">—</span>
+        <button type="button" id="list-toggle" title="ファイル一覧の表示/非表示">☰</button>
       </div>
       <div id="summary"></div>
       <div id="tr"><div class="muted">左の一覧からファイルを選んでください（名前クリック=表示、▶=再生）</div></div>
@@ -140,6 +147,26 @@ const $=id=>document.getElementById(id);
   };
   split.addEventListener('mousedown',onDown);
   split.addEventListener('touchstart',onDown,{passive:false});
+})();
+
+(function setupListToggle(){
+  const app=$('app'), btn=$('list-toggle');
+  if(!app||!btn)return;
+  const KEY='radio-list-hidden';
+  const apply=hidden=>{
+    app.classList.toggle('list-hidden', hidden);
+    btn.textContent=hidden?'☰':'✕';
+    btn.title=hidden?'ファイル一覧を表示':'ファイル一覧を隠す';
+  };
+  let hidden=localStorage.getItem(KEY)==='1';
+  apply(hidden);
+  btn.onclick=()=>{
+    hidden=!hidden;
+    localStorage.setItem(KEY, hidden?'1':'0');
+    apply(hidden);
+    // 高さ変化で追従パッドを合わせる
+    try{ if(segs.length) ensureFollowPad(); }catch(_){}
+  };
 })();
 
 const p=$('player'), list=$('list'), nowName=$('now-name'), cnt=$('cnt'), tr=$('tr'), summaryBox=$('summary'),
