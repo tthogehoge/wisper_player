@@ -86,7 +86,7 @@ mark{background:#ffe066}
       <div id="opts">
         <label><input type="checkbox" id="auto" checked> 終わったら次(日時順)を連続再生</label>
         <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
-        <label style="margin-left:12px" title="大きな音と小さな音の差を抑えて聞きやすくします（元ファイルは変更しません）"><input type="checkbox" id="compress"> 音量差を抑える</label>
+        <label style="margin-left:12px" title="大きな音と小さな音の差を抑えて聞きやすくします（元ファイルは変更しません）"><input type="checkbox" id="compress" checked> 音量差を抑える</label>
       </div>
     </div>
     <div id="tr-pane">
@@ -371,7 +371,7 @@ function applyCompress(on){
   }
   if(audioCtx.state==='suspended') audioCtx.resume();
 }
-compressChk.checked=localStorage.getItem('radio-compress')==='1';
+compressChk.checked=localStorage.getItem('radio-compress')!=='0';  // 未設定はON
 if(compressChk.checked) applyCompress(true);
 compressChk.addEventListener('change',()=>{
   const on=compressChk.checked;
