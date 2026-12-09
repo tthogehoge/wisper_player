@@ -267,15 +267,19 @@ async function loadTranscript(id, force=false, seekTime){
     tr.innerHTML='<div class="muted">'+((f&&!f.done)?'文字起こし待ちです(完了すると自動で表示されます)':'文字起こしがありません')+'</div>';
     return;
   }
-  const same=()=>playId===id;
   const frag=document.createDocumentFragment();
   data.forEach(s=>{
-    const d=document.createElement('div'); d.className='seg';
-    if(same()) d.classList.add('seekable');
+    const d=document.createElement('div'); d.className='seg seekable';
     const t=document.createElement('time'); t.textContent=fmt(s.start);
     d.append(t,document.createTextNode(s.text));
     d.onclick=()=>{
-      if(playId===id){p.currentTime=s.start; p.play()}
+      if(playId===id){
+        p.currentTime=s.start;
+        p.play();
+        updateCur(true);
+      }else{
+        play(id, s.start, fileOf(id)?.name);
+      }
     };
     frag.appendChild(d); segEls.push(d);
   });
