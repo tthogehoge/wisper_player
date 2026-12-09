@@ -60,6 +60,8 @@ mark{background:#ffe066}
 #summary.show{display:block}
 #summary .sh{font-weight:bold;margin-bottom:4px;color:#334155;font-size:.9em}
 
+#lhead-row{display:flex;align-items:center;gap:8px}
+#lhead-row #q{flex:1;min-width:0}
 #list-toggle{display:none;flex:none;width:2em;height:2em;padding:0;border:1px solid #ccc;
   border-radius:4px;background:#fff;cursor:pointer;font-size:14px;line-height:1}
 #list-toggle:hover{background:#e0f2fe;border-color:#38bdf8}
@@ -69,14 +71,22 @@ mark{background:#ffe066}
   #split{display:none}
   #right{height:58%;flex:none}
   #list-toggle{display:inline-flex;align-items:center;justify-content:center}
-  #app.list-hidden #left{height:0!important;min-height:0;overflow:hidden;border:none;padding:0}
-  #app.list-hidden #right{height:100%;flex:1}
+  /* 一覧を隠したときは細いバーだけ残し、右ペインを広げる */
+  #app.list-hidden #left{height:auto!important;min-height:0;flex:none;overflow:hidden;border-top:1px solid #ddd}
+  #app.list-hidden #lbody,
+  #app.list-hidden #lopts,
+  #app.list-hidden #q{display:none}
+  #app.list-hidden #lhead{padding:6px 8px}
+  #app.list-hidden #right{height:auto;flex:1;min-height:0}
 }
 </style>
 <div id="app">
   <div id="left">
     <div id="lhead">
-      <input id="q" placeholder="キーワードで検索 (空欄で一覧)">
+      <div id="lhead-row">
+        <button type="button" id="list-toggle" title="ファイル一覧の表示/非表示">☰</button>
+        <input id="q" placeholder="キーワードで検索 (空欄で一覧)">
+      </div>
       <div id="lopts">
         <span id="cnt"></span>
         <label><input type="checkbox" id="asc" checked> 古い順</label>
@@ -100,7 +110,6 @@ mark{background:#ffe066}
         <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
         <span class="label" style="font-weight:normal;color:#888;font-size:.85em">文字起こし</span>
         <span class="title" id="tr-title">—</span>
-        <button type="button" id="list-toggle" title="ファイル一覧の表示/非表示">☰</button>
       </div>
       <div id="summary"></div>
       <div id="tr"><div class="muted">左の一覧からファイルを選んでください（名前クリック=表示、▶=再生）</div></div>
