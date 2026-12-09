@@ -49,7 +49,7 @@ mark{background:#ffe066}
 #tr-pane{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px}
 #trhead{margin:0 0 4px;font-weight:bold;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #trhead .title{flex:1;min-width:0;word-break:break-all}
-#tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;padding-bottom:45vh;position:relative;min-height:0}
+#tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;position:relative;min-height:0}
 .seg{padding:3px 4px;line-height:1.6}
 .seg.seekable{cursor:pointer}
 .seg.seekable:hover{background:#f0f0f0}
@@ -277,8 +277,24 @@ async function loadTranscript(id, force=false){
     frag.appendChild(d); segEls.push(d);
   });
   tr.appendChild(frag);
+  ensureFollowPad();
   updateCur(true);
 }
+
+// 末尾セグメントを上1/3付近まで持ってこれるよう、#tr 実高さの約6割の余白を付ける。
+// 固定vhだとスマホ分割レイアウトで一覧と被って見えるため、clientHeight基準にする。
+function ensureFollowPad(){
+  let pad=tr.querySelector('.follow-pad');
+  if(!pad){
+    pad=document.createElement('div');
+    pad.className='follow-pad';
+    pad.style.cssText='pointer-events:none;flex:none';
+    tr.appendChild(pad);
+  }
+  const h=Math.max(0, Math.round(tr.clientHeight*0.6));
+  pad.style.height=h+'px';
+}
+window.addEventListener('resize',()=>{ if(segs.length) ensureFollowPad(); });
 
 function findIdx(t){
   let lo=0,hi=segs.length-1,r=-1;
@@ -296,7 +312,7 @@ function updateCur(force){
   const el=segEls[i]; el.classList.add('cur');
   if(followChk.checked){
     // offsetParent is #tr (position:relative). Place current ~1/3 from top so
-    // context below is visible; padding-bottom lets the last segments reach that.
+    // context below is visible; follow-pad lets the last segments reach that.
     const top=el.offsetTop-tr.clientHeight/3;
     tr.scrollTo({top:Math.max(0,top),behavior:'smooth'});
   }
