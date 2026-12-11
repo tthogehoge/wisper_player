@@ -94,14 +94,34 @@ def fmt_ts(ts):
     return f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}"
 
 def rel_under_roots(path):
-    """RADIO_DIR 配下の相対パス(posix)。フィルタ用にディレクトリ名を残す。"""
+    """RADIO_DIR 配下の相対パス(posix)。失敗時もディレクトリ成分を落とさない。"""
     p = pathlib.Path(path)
+    # 相対パスで保存されている場合は各 ROOT と結合して試す
+    candidates = [p]
+    if not p.is_absolute():
+        for root in ROOTS:
+            candidates.append(root / p)
+    resolved_roots = []
     for root in ROOTS:
         try:
-            return p.relative_to(root).as_posix()
-        except ValueError:
-            continue
-    return p.name
+            resolved_roots.append(root.resolve())
+        except OSError:
+            resolved_roots.append(root)
+    for cand in candidates:
+        try:
+            rp = cand.resolve() if cand.exists() else cand
+        except OSError:
+            rp = cand
+        for root in resolved_roots:
+            try:
+                return rp.relative_to(root).as_posix()
+            except ValueError:
+                continue
+        # ROOT 外でも親ディレクトリが分かるよう posix パスを返す
+        s = rp.as_posix()
+        if "/" in s or s != p.name:
+            return s
+    return p.as_posix()
 
 def file_list():
     scan()
