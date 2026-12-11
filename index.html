@@ -198,7 +198,7 @@ nowName.addEventListener('click',()=>{
 
 let playId=null, viewId=null, lastSent=0, advancing=false;
 let segs=[], segEls=[], curIdx=-1, trId=null;
-let fileData=[], mode='files', listQueue=[];  // 左一覧の再生順(フィルタ後)
+let fileData=[], mode='files', listQueue=[], searchHits=[];  // listQueue=連続再生順, searchHits=本文検索の保持
 
 
 const fileOf=id=>fileData.find(f=>f.id===id);
@@ -232,7 +232,12 @@ function makePlayBtn(title, onClick, disabled){
 
 async function loadFiles(){
   fileData=await (await fetch('/api/files')).json();
-  if(mode==='files')renderFiles();
+  if(mode==='search' && searchHits.length && qbox.value.trim()){
+    // 本文検索結果は消さず、キューだけ同期
+    listQueue=searchHits.map(x=>({id:x.id,name:x.name,start:x.start||0}));
+  }else if(mode==='files'){
+    renderFiles();
+  }
   const f=fileOf(viewId);
   if(f&&f.done&&!segs.length&&trId===viewId){trId=null; loadTranscript(viewId)}
 }
@@ -305,6 +310,7 @@ function renderFiles(){
     list.appendChild(li);
   });
   markList(false,false);
+  saveListState();
 }
 ascChk.onchange=()=>{if(mode==='files')renderFiles()};
 
@@ -521,6 +527,10 @@ p.addEventListener('ended',async()=>{
 
 async function init(){
   await loadFiles();
+  // 本文検索結果があれば一覧を戻す（連続再生・再読込で消さない）
+  if(!restoreListState() && mode==='files'){
+    /* loadFiles 済み */
+  }
   const r=await (await fetch('/api/recent')).json();
   if(r.length&&playId==null){
     // 前回位置をセットするだけ（自動再生はしない）
@@ -536,37 +546,72 @@ init();
 setInterval(loadFiles,30000);
 
 let t;
+function renderSearchHits(r, scrollTop){
+  mode='search';
+  searchHits=r.slice();
+  listQueue=r.map(x=>({id:x.id,name:x.name,start:x.start||0}));
+  cnt.textContent=`検索結果 ${r.length}件`;
+  list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
+  r.forEach(x=>{
+    const li=document.createElement('li');
+    if(playId!=null&&x.id===playId) li.classList.add('playing');
+    if(viewId!=null&&x.id===viewId&&x.id!==playId) li.classList.add('viewing');
+    const row=document.createElement('div'); row.className='row';
+    const name=document.createElement('div'); name.className='name';
+    const b=document.createElement('b'); b.textContent=x.name;
+    const time=document.createElement('span'); time.className='ts'; time.textContent='  '+fmt(x.start);
+    name.append(b,time);
+    const sn=document.createElement('div'); sn.innerHTML=x.snip;
+    row.append(name,sn);
+    row.onclick=()=>viewFile(x.id,x.name,x.start);
+    li.append(makePlayBtn('ここから再生',()=>play(x.id,x.start,x.name)), row);
+    list.appendChild(li);
+  });
+  if(scrollTop) lbody.scrollTop=0;
+  saveListState();
+}
 function runQuery(){
   clearTimeout(t);
   t=setTimeout(async()=>{
     const v=qbox.value.trim();
-    if(!v){mode='files';renderFiles();return}
-    mode='search';
+    if(!v){
+      mode='files';
+      searchHits=[];
+      saveListState();
+      renderFiles();
+      return;
+    }
     let r=await (await fetch('/api/search?query='+encodeURIComponent(v))).json();
     const groups=parseNameFilter(nfBox.value);
     if(groups) r=r.filter(x=>matchNameFilter(x, groups));
-    cnt.textContent=`検索結果 ${r.length}件`;
-    list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
-    listQueue=r.map(x=>({id:x.id,name:x.name,start:x.start||0}));
-    r.forEach(x=>{
-      const li=document.createElement('li');
-      const row=document.createElement('div'); row.className='row';
-      const name=document.createElement('div'); name.className='name';
-      const b=document.createElement('b'); b.textContent=x.name;
-      const time=document.createElement('span'); time.className='ts'; time.textContent='  '+fmt(x.start);
-      name.append(b,time);
-      const sn=document.createElement('div'); sn.innerHTML=x.snip;
-      row.append(name,sn);
-      row.onclick=()=>viewFile(x.id,x.name,x.start);
-      li.append(makePlayBtn('ここから再生',()=>play(x.id,x.start,x.name)), row);
-      list.appendChild(li);
-    });
-    lbody.scrollTop=0;
+    renderSearchHits(r, true);
   },300);
 }
-qbox.oninput=runQuery;
+function saveListState(){
+  try{
+    sessionStorage.setItem('radio-list-state', JSON.stringify({
+      mode, q:qbox.value, nf:nfBox.value,
+      hits: mode==='search'?searchHits:[]
+    }));
+  }catch(_){}
+}
+function restoreListState(){
+  try{
+    const raw=sessionStorage.getItem('radio-list-state');
+    if(!raw) return false;
+    const st=JSON.parse(raw);
+    if(st.q!=null) qbox.value=st.q;
+    if(st.nf!=null) nfBox.value=st.nf;
+    if(st.mode==='search' && st.q && Array.isArray(st.hits) && st.hits.length){
+      renderSearchHits(st.hits, false);
+      return true;
+    }
+  }catch(_){}
+  return false;
+}
+qbox.oninput=()=>{ runQuery(); };
 nfBox.oninput=()=>{
-  if(mode==='files'||!qbox.value.trim()){mode='files';renderFiles();return}
+  if(!qbox.value.trim()){mode='files';searchHits=[];saveListState();renderFiles();return}
   runQuery();
 };
 </script>
