@@ -42,34 +42,52 @@ GPU: `WHISPER_DEVICE=cuda WHISPER_COMPUTE=float16` / CPUが遅い: `WHISPER_MODE
 HFトークン警告は無視可(`HF_TOKEN` 設定で解消、取得後は `HF_HUB_OFFLINE=1` も可)。
 
 ## 他PCで文字起こしして API で送る
-`indexer.py` が重い場合、別マシンで Whisper を回し結果だけを `app.py` に投入できます。
+`indexer.py` が重い場合、別マシンがサーバーから仕事を受け取り、音声を HTTP で取得して文字起こしし、結果だけ返します(共有ストレージ不要)。
+
+流れ:
+1. `POST /api/claim` … 未処理1件を割当(リース)
+2. `GET /audio/{id}` … 音声をダウンロード
+3. ローカルで Whisper
+4. `POST /api/transcript` … `{id, segments}` を返送
 
 サーバー側 (`app.py`):
 ```
-# LAN 公開。任意で API キー
 export HOST=0.0.0.0 TRANSCRIPT_API_KEY=secret
+# 任意: 割当の有効秒(既定 7200)。期限切れで他ワーカーが再取得可
+# export CLAIM_LEASE_SEC=7200
 python app.py
 ```
 
 クライアント側 (`remote_index.py`、faster-whisper が必要):
 ```
 export APP_URL=http://192.168.1.10:8000
-export RADIO_DIR=/data/radio          # このPCから見える音声パス
-export TRANSCRIPT_API_KEY=secret      # サーバーと同じなら
-# パスがサーバーと違うとき: ローカル接頭辞=サーバー接頭辞 (; 区切りで複数可)
-# export PATH_MAP=/mnt/radio=/data/radio
+export TRANSCRIPT_API_KEY=secret
+# export WHISPER_DEVICE=cuda WHISPER_COMPUTE=float16
+# 仕事が無いとき N 秒待って再試行(既定 0=終了)
+# export PENDING_WAIT=60
 python remote_index.py
 ```
 
-手動で 1 件だけ送る例 (curl):
+手動例:
 ```
+# 1件割当
+curl -X POST "$APP_URL/api/claim" -H "Content-Type: application/json" \
+  -H "X-API-Key: secret" -d '{}'
+# → {"ok":true,"id":12,"name":"...","audio":"/audio/12","remaining":3,...}
+
+# 音声取得
+curl -o /tmp/a.mp3 -H "X-API-Key: secret" "$APP_URL/audio/12"
+
+# 結果返送
 curl -X POST "$APP_URL/api/transcript" \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: secret" \
-  -d '{"path":"/data/radio/20240101120000_ep.mp3","mtime":1704067200,"size":12345,
-       "segments":[{"text":"こんにちは","start":0.5},{"text":"今日は","start":2.1}]}'
+  -H "Content-Type: application/json" -H "X-API-Key: secret" \
+  -d '{"id":12,"segments":[{"text":"こんにちは","start":0.5}]}'
+
+# 失敗時に割当解除
+curl -X POST "$APP_URL/api/release" -H "Content-Type: application/json" \
+  -H "X-API-Key: secret" -d '{"id":12}'
 ```
-`path` はサーバーの `files.path` と同一文字列であること(音声ファイルもサーバーから読めるパス)。
+複数台の `remote_index.py` を並行起動しても、claim のリースで同じファイルは取り合いません。
 
 ## DBの移行
 旧版のDB(文字起こし済みだけ登録)はそのまま使えます。起動時に `done` 列を追加し、既存の行を「済」にします。

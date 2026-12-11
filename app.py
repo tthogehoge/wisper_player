@@ -15,6 +15,8 @@ HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
 # 設定時のみ POST /api/transcript で X-API-Key を要求(空なら認証なし)
 TRANSCRIPT_API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
+# リモート文字起こしの割当リース秒(期限切れで再割当可)
+CLAIM_LEASE_SEC = int(os.environ.get("CLAIM_LEASE_SEC", "7200"))
 EXTS = {e.strip().lower() for e in os.environ.get(
     "RADIO_EXTS", ".mp3,.m4a,.mp4,.aac,.wav,.flac,.ogg,.opus,.mkv,.webm").split(",")}
 RECORDING_SEC = 300
@@ -40,6 +42,8 @@ def ensure_schema(con):
     if "done" not in cols:  # 旧版DBは文字起こし済みのものだけ登録されていた
         con.execute("ALTER TABLE files ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
         con.execute("UPDATE files SET done=1")
+    if "claim_until" not in cols:
+        con.execute("ALTER TABLE files ADD COLUMN claim_until REAL")
     con.commit()
 
 def q(sql, args=()):
@@ -190,6 +194,83 @@ def search(query, limit=50):
         del r["path"]
     return rows
 
+
+def _api_key_ok(headers) -> bool:
+    if not TRANSCRIPT_API_KEY:
+        return True
+    return headers.get("X-API-Key", "") == TRANSCRIPT_API_KEY
+
+def claim_one():
+    """未処理ファイルを1件リースして返す。無い場合 (None, remaining)。"""
+    scan()
+    now = time.time()
+    settle = now - RECORDING_SEC
+    lease_until = now + CLAIM_LEASE_SEC
+    con = sqlite3.connect(DB, timeout=60)
+    try:
+        ensure_schema(con)
+        con.isolation_level = None
+        con.execute("BEGIN IMMEDIATE")
+        rows = con.execute(
+            """SELECT id, path, mtime, size FROM files
+               WHERE done=0 AND mtime<=?
+                 AND (claim_until IS NULL OR claim_until<?)
+               ORDER BY mtime ASC""",
+            (settle, now)).fetchall()
+        chosen = None
+        for rid, path, mtime, size in rows:
+            if pathlib.Path(path).is_file():
+                chosen = (rid, path, mtime, size)
+                break
+        if not chosen:
+            remaining = con.execute(
+                "SELECT COUNT(*) FROM files WHERE done=0 AND mtime<=?",
+                (settle,)).fetchone()[0]
+            con.execute("COMMIT")
+            return None, int(remaining)
+        rid, path, mtime, size = chosen
+        con.execute("UPDATE files SET claim_until=? WHERE id=?", (lease_until, rid))
+        remaining = con.execute(
+            """SELECT COUNT(*) FROM files
+               WHERE done=0 AND mtime<=? AND id!=?
+                 AND (claim_until IS NULL OR claim_until<?)""",
+            (settle, rid, now)).fetchone()[0]
+        in_progress = con.execute(
+            """SELECT COUNT(*) FROM files
+               WHERE done=0 AND mtime<=? AND id!=? AND claim_until>=?""",
+            (settle, rid, now)).fetchone()[0]
+        con.execute("COMMIT")
+        return {
+            "id": rid,
+            "name": pathlib.Path(path).name,
+            "mtime": mtime,
+            "size": size,
+            "audio": f"/audio/{rid}",
+            "claim_until": lease_until,
+            "remaining": int(remaining),
+            "in_progress": int(in_progress),
+        }, int(remaining)
+    except Exception:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        con.close()
+
+def release_claim(fid: int) -> bool:
+    """失敗時など、割当を解除して他ワーカーが取れるようにする。"""
+    con = sqlite3.connect(DB, timeout=30)
+    try:
+        ensure_schema(con)
+        cur = con.execute(
+            "UPDATE files SET claim_until=NULL WHERE id=? AND done=0", (fid,))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
 class H(BaseHTTPRequestHandler):
     def _safe_write(self, body: bytes = b""):
         """クライアント切断は無視(Broken pipe のトレースを出さない)。"""
@@ -260,28 +341,67 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(204); self.end_headers()
             except (BrokenPipeError, ConnectionResetError):
                 pass
+        elif path == "/api/claim":
+            self.handle_claim()
+        elif path == "/api/release":
+            self.handle_release()
         elif path == "/api/transcript":
             self.ingest_transcript()
         else:
             self.send_error(404)
 
-    def ingest_transcript(self):
-        """他PCで実行した文字起こし結果を取り込む。
-        JSON: {path, mtime?, size?, segments:[{text,start},...]}
-        path は app/indexer が見るパス文字列と一致させること。
-        TRANSCRIPT_API_KEY 設定時はヘッダ X-API-Key が必要。
+    def handle_claim(self):
+        """未処理1件を割当。JSON: {id,name,mtime,size,audio,claim_until,remaining,in_progress}
+        無い場合は {ok:false, remaining, in_progress}。
         """
-        if TRANSCRIPT_API_KEY:
-            if self.headers.get("X-API-Key", "") != TRANSCRIPT_API_KEY:
-                return self.send_error(401)
+        if not _api_key_ok(self.headers):
+            return self.send_error(401)
+        try:
+            job, remaining = claim_one()
+        except Exception as e:
+            print("claim error:", e, flush=True)
+            return self.send_error(500)
+        if not job:
+            now = time.time()
+            settle = now - RECORDING_SEC
+            in_prog = q(
+                """SELECT COUNT(*) AS c FROM files
+                   WHERE done=0 AND mtime<=? AND claim_until>=?""",
+                (settle, now))
+            self.send_json({
+                "ok": False,
+                "remaining": remaining,
+                "in_progress": int(in_prog[0]["c"]) if in_prog else 0,
+            })
+            return
+        job["ok"] = True
+        self.send_json(job)
+
+    def handle_release(self):
+        if not _api_key_ok(self.headers):
+            return self.send_error(401)
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            d = json.loads(self.rfile.read(n)) if n else {}
+            fid = int(d["id"])
+        except Exception:
+            return self.send_error(400)
+        ok = release_claim(fid)
+        self.send_json({"ok": ok, "id": fid})
+
+    def ingest_transcript(self):
+        """文字起こし結果の取込。
+        JSON: {id, segments:[{text,start},...]} 推奨
+        互換: {path, mtime?, size?, segments:[...]}
+        TRANSCRIPT_API_KEY 設定時は X-API-Key 必須。
+        """
+        if not _api_key_ok(self.headers):
+            return self.send_error(401)
         try:
             n = int(self.headers.get("Content-Length", 0))
             if n <= 0 or n > 50 * 1024 * 1024:
                 return self.send_error(400)
             d = json.loads(self.rfile.read(n))
-            path = str(d["path"]).strip()
-            if not path:
-                return self.send_error(400)
             segs = d.get("segments") or []
             if not isinstance(segs, list):
                 return self.send_error(400)
@@ -291,25 +411,55 @@ class H(BaseHTTPRequestHandler):
                 if not t:
                     continue
                 texts.append((t, float(s.get("start", 0))))
-            mtime = float(d["mtime"]) if d.get("mtime") is not None else time.time()
-            size = int(d["size"]) if d.get("size") is not None else 0
-            p = pathlib.Path(path)
-            if p.is_file():
-                st = p.stat()
-                if d.get("mtime") is None:
-                    mtime = st.st_mtime
-                if d.get("size") is None:
-                    size = st.st_size
+            fid = d.get("id")
+            path = None
+            mtime = float(d["mtime"]) if d.get("mtime") is not None else None
+            size = int(d["size"]) if d.get("size") is not None else None
+            if fid is not None:
+                fid = int(fid)
+            elif d.get("path"):
+                path = str(d["path"]).strip()
+                if not path:
+                    return self.send_error(400)
+            else:
+                return self.send_error(400)
         except Exception:
             return self.send_error(400)
-        con = sqlite3.connect(DB)
+        con = sqlite3.connect(DB, timeout=60)
         try:
             ensure_schema(con)
-            con.execute(
-                "INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,1) "
-                "ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size, done=1",
-                (path, mtime, size))
-            fid = con.execute("SELECT id FROM files WHERE path=?", (path,)).fetchone()[0]
+            if fid is not None:
+                row = con.execute(
+                    "SELECT path, mtime, size FROM files WHERE id=?", (fid,)).fetchone()
+                if not row:
+                    return self.send_error(404)
+                path, db_mtime, db_size = row[0], row[1], row[2]
+                if mtime is None:
+                    mtime = db_mtime
+                if size is None:
+                    size = db_size or 0
+                con.execute(
+                    "UPDATE files SET mtime=?, size=?, done=1, claim_until=NULL WHERE id=?",
+                    (mtime, size, fid))
+            else:
+                if mtime is None or size is None:
+                    p = pathlib.Path(path)
+                    if p.is_file():
+                        st = p.stat()
+                        if mtime is None:
+                            mtime = st.st_mtime
+                        if size is None:
+                            size = st.st_size
+                if mtime is None:
+                    mtime = time.time()
+                if size is None:
+                    size = 0
+                con.execute(
+                    "INSERT INTO files(path,mtime,size,done) VALUES(?,?,?,1) "
+                    "ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, "
+                    "size=excluded.size, done=1, claim_until=NULL",
+                    (path, mtime, size))
+                fid = con.execute("SELECT id FROM files WHERE path=?", (path,)).fetchone()[0]
             con.execute("DELETE FROM segs WHERE file_id=?", (fid,))
             con.executemany(
                 "INSERT INTO segs(text,file_id,start) VALUES(?,?,?)",
