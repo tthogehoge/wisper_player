@@ -16,7 +16,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 # 設定時のみ POST /api/transcript で X-API-Key を要求(空なら認証なし)
 TRANSCRIPT_API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
 # リモート文字起こしの割当リース秒(期限切れで再割当可)
-CLAIM_LEASE_SEC = int(os.environ.get("CLAIM_LEASE_SEC", "7200"))
+CLAIM_LEASE_SEC = int(os.environ.get("CLAIM_LEASE_SEC", "18000"))
 EXTS = {e.strip().lower() for e in os.environ.get(
     "RADIO_EXTS", ".mp3,.m4a,.mp4,.aac,.wav,.flac,.ogg,.opus,.mkv,.webm").split(",")}
 RECORDING_SEC = 300
