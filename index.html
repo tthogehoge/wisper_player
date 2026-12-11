@@ -89,7 +89,7 @@ mark{background:#ffe066}
         <button type="button" id="list-toggle" title="ファイル一覧の表示/非表示">☰</button>
         <input id="q" placeholder="本文検索 (空欄で一覧)">
       </div>
-      <input id="nf" placeholder="ファイル名フィルタ 空白=AND  |=OR  例: ハライチ|オードリー">
+      <input id="nf" placeholder="ファイル名: 空白/&amp;=AND  |=OR  例: ハライチ|podcast &amp; 2024">
       <div id="lopts">
         <span id="cnt"></span>
         <label><input type="checkbox" id="asc" checked> 古い順</label>
@@ -240,16 +240,29 @@ function badge(text,cls){
   const b=document.createElement('span'); b.className='badge '+cls; b.textContent=text; return b;
 }
 
-/** ファイル名フィルタ: 空白区切り=AND、| 区切り=OR。例: "a b|c" → (a∧b)∨c */
+/** ファイル名フィルタ
+ *  & = AND（条項の積）、| = OR（条項内の和）、空白 = 語の AND
+ *  例: (ハライチ|podcast) & 2024  →  ハライチ|podcast & 2024
+ *  括弧は無視。従来の "a b|c" も (a∧b)∨c のまま。
+ */
 function parseNameFilter(s){
   s=(s||'').trim();
   if(!s) return null;
-  return s.split('|').map(g=>g.trim().split(/\s+/).filter(Boolean).map(t=>t.toLowerCase())).filter(g=>g.length);
+  s=s.replace(/[()（）]/g,' ');
+  // & で AND 条項に分割。各条項は | で OR、さらに空白で語 AND
+  const andClauses=s.split(/&+/).map(part=>{
+    part=part.trim();
+    if(!part) return null;
+    const orAlts=part.split('|').map(g=>g.trim().split(/\s+/).filter(Boolean).map(t=>t.toLowerCase())).filter(g=>g.length);
+    return orAlts.length?orAlts:null;
+  }).filter(Boolean);
+  return andClauses.length?andClauses:null;
 }
-function matchNameFilter(name, groups){
-  if(!groups) return true;
+function matchNameFilter(name, andClauses){
+  if(!andClauses) return true;
   const n=(name||'').toLowerCase();
-  return groups.some(ands=>ands.every(t=>n.includes(t)));
+  // すべての AND 条項を満たす。各条項はいずれかの OR 代替が語すべて一致
+  return andClauses.every(orAlts=>orAlts.some(words=>words.every(t=>n.includes(t))));
 }
 function renderFiles(){
   const groups=parseNameFilter(nfBox.value);
