@@ -94,32 +94,50 @@ def fmt_ts(ts):
     return f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}"
 
 def rel_under_roots(path):
-    """RADIO_DIR 配下の相対パス(posix)。失敗時もディレクトリ成分を落とさない。"""
+    """RADIO_DIR 配下の表示用パス(posix)。
+
+    複数ルート(例: radio:podcast)でもルート名を残す。
+    podcast/ep.mp3 → relative_to(podcast)=ep.mp3 だと
+    フィルタ podcast/ が効かないため、常に root 名を前置する。
+    """
     p = pathlib.Path(path)
-    # 相対パスで保存されている場合は各 ROOT と結合して試す
     candidates = [p]
     if not p.is_absolute():
         for root in ROOTS:
             candidates.append(root / p)
-    resolved_roots = []
-    for root in ROOTS:
+
+    def try_rel(rp, root):
         try:
-            resolved_roots.append(root.resolve())
+            root_r = root.resolve()
         except OSError:
-            resolved_roots.append(root)
-    for cand in candidates:
+            root_r = root
         try:
-            rp = cand.resolve() if cand.exists() else cand
+            rp_r = rp.resolve() if rp.exists() else rp
         except OSError:
-            rp = cand
-        for root in resolved_roots:
+            rp_r = rp
+        try:
+            inner = rp_r.relative_to(root_r).as_posix()
+        except ValueError:
             try:
-                return rp.relative_to(root).as_posix()
+                inner = rp.relative_to(root).as_posix()
             except ValueError:
-                continue
-        # ROOT 外でも親ディレクトリが分かるよう posix パスを返す
-        s = rp.as_posix()
-        if "/" in s or s != p.name:
+                return None
+        # RADIO_DIR に書いた成分(最後の名前)を先頭に付ける
+        label = root.name or root.as_posix().rstrip("/") or "root"
+        if inner in (".", ""):
+            return label
+        return f"{label}/{inner}"
+
+    for cand in candidates:
+        for root in ROOTS:
+            got = try_rel(cand, root)
+            if got is not None:
+                return got
+        try:
+            s = (cand.resolve() if cand.exists() else cand).as_posix()
+        except OSError:
+            s = cand.as_posix()
+        if "/" in s:
             return s
     return p.as_posix()
 
