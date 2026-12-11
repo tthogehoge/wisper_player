@@ -116,8 +116,10 @@ def main():
         remaining = job.get("remaining", 0)
         in_progress = job.get("in_progress", 0)
         size = job.get("size") or 0
+        pri = job.get("priority")
+        pri_s = f"  priority={pri}" if pri else ""
         print(f"[{done_n + 1}] claim id={fid} {name}  "
-              f"({size} bytes)  他の残り {remaining}  処理中 {in_progress}",
+              f"({size} bytes){pri_s}  他の残り {remaining}  処理中 {in_progress}",
               flush=True)
 
         t0 = time.time()

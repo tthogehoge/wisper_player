@@ -53,8 +53,10 @@ HFトークン警告は無視可(`HF_TOKEN` 設定で解消、取得後は `HF_H
 サーバー側 (`app.py`):
 ```
 export HOST=0.0.0.0 TRANSCRIPT_API_KEY=secret
-# 任意: 割当の有効秒(既定 7200)。期限切れで他ワーカーが再取得可
-# export CLAIM_LEASE_SEC=7200
+# 任意: 割当の有効秒(既定 18000)。期限切れで他ワーカーが再取得可
+# export CLAIM_LEASE_SEC=18000
+# 任意: パス/ファイル名に含まれると優先して割当(左ほど優先。区切り , ; |)
+# export CLAIM_PRIORITY=ハライチ,ニュース,対談
 python app.py
 ```
 

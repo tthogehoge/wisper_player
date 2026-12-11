@@ -17,6 +17,9 @@ PORT = int(os.environ.get("PORT", "8000"))
 TRANSCRIPT_API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
 # リモート文字起こしの割当リース秒(期限切れで再割当可)
 CLAIM_LEASE_SEC = int(os.environ.get("CLAIM_LEASE_SEC", "18000"))
+# 割当優先: パス/ファイル名に含まれる文字列。先に書いたほど優先。区切りは , ; |
+# 例: CLAIM_PRIORITY=ハライチ,ターン,ニュース
+CLAIM_PRIORITY = [p.strip() for p in re.split(r"[,;|]", os.environ.get("CLAIM_PRIORITY", "")) if p.strip()]
 EXTS = {e.strip().lower() for e in os.environ.get(
     "RADIO_EXTS", ".mp3,.m4a,.mp4,.aac,.wav,.flac,.ogg,.opus,.mkv,.webm").split(",")}
 RECORDING_SEC = 300
@@ -200,8 +203,23 @@ def _api_key_ok(headers) -> bool:
         return True
     return headers.get("X-API-Key", "") == TRANSCRIPT_API_KEY
 
+def _claim_priority_rank(path: str):
+    """CLAIM_PRIORITY の何番目にヒットするか。未ヒットは末尾。小さいほど優先。"""
+    if not CLAIM_PRIORITY:
+        return 0, None
+    s = path.casefold()
+    name = pathlib.Path(path).name.casefold()
+    for i, key in enumerate(CLAIM_PRIORITY):
+        k = key.casefold()
+        if k in s or k in name:
+            return i, key
+    return len(CLAIM_PRIORITY), None
+
 def claim_one():
-    """未処理ファイルを1件リースして返す。無い場合 (None, remaining)。"""
+    """未処理ファイルを1件リースして返す。無い場合 (None, remaining)。
+    CLAIM_PRIORITY に書かれた文字列をパス/名前に含むものを先に割当(左ほど優先)。
+    同一優先度内は mtime 昇順(古い順)。
+    """
     scan()
     now = time.time()
     settle = now - RECORDING_SEC
@@ -217,18 +235,19 @@ def claim_one():
                  AND (claim_until IS NULL OR claim_until<?)
                ORDER BY mtime ASC""",
             (settle, now)).fetchall()
-        chosen = None
+        candidates = []
         for rid, path, mtime, size in rows:
             if pathlib.Path(path).is_file():
-                chosen = (rid, path, mtime, size)
-                break
-        if not chosen:
+                rank, key = _claim_priority_rank(path)
+                candidates.append((rank, mtime, rid, path, size, key))
+        candidates.sort(key=lambda t: (t[0], t[1], t[2]))
+        if not candidates:
             remaining = con.execute(
                 "SELECT COUNT(*) FROM files WHERE done=0 AND mtime<=?",
                 (settle,)).fetchone()[0]
             con.execute("COMMIT")
             return None, int(remaining)
-        rid, path, mtime, size = chosen
+        rank, mtime, rid, path, size, pkey = candidates[0]
         con.execute("UPDATE files SET claim_until=? WHERE id=?", (lease_until, rid))
         remaining = con.execute(
             """SELECT COUNT(*) FROM files
@@ -249,6 +268,7 @@ def claim_one():
             "claim_until": lease_until,
             "remaining": int(remaining),
             "in_progress": int(in_progress),
+            "priority": pkey,
         }, int(remaining)
     except Exception:
         try:
