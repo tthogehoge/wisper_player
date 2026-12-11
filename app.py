@@ -93,6 +93,16 @@ def order_key(path, mtime):
 def fmt_ts(ts):
     return f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}"
 
+def rel_under_roots(path):
+    """RADIO_DIR 配下の相対パス(posix)。フィルタ用にディレクトリ名を残す。"""
+    p = pathlib.Path(path)
+    for root in ROOTS:
+        try:
+            return p.relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return p.name
+
 def file_list():
     scan()
     rows = q("""SELECT f.id, f.path, f.mtime, f.done, p.pos FROM files f
@@ -102,7 +112,8 @@ def file_list():
     out = []
     for r in rows:
         ts, name = order_key(r["path"], r["mtime"])
-        out.append({"id": r["id"], "name": name, "ts": fmt_ts(ts), "pos": r["pos"] or 0,
+        out.append({"id": r["id"], "name": name, "rel": rel_under_roots(r["path"]),
+                    "ts": fmt_ts(ts), "pos": r["pos"] or 0,
                     "done": bool(r["done"]),
                     "recording": time.time() - r["mtime"] < RECORDING_SEC})
     return out
@@ -137,6 +148,7 @@ def search(query, limit=50):
                     WHERE s.text LIKE ? LIMIT ?""", (f"%{query}%", limit))
     for r in rows:
         r["name"] = pathlib.Path(r["path"]).name
+        r["rel"] = rel_under_roots(r["path"])
         del r["path"]
     return rows
 

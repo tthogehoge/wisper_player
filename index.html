@@ -89,7 +89,7 @@ mark{background:#ffe066}
         <button type="button" id="list-toggle" title="ファイル一覧の表示/非表示">☰</button>
         <input id="q" placeholder="本文検索 (空欄で一覧)">
       </div>
-      <input id="nf" placeholder="ファイル名: 空白/&amp;=AND  |=OR  例: ハライチ|podcast &amp; 2024">
+      <input id="nf" placeholder="パス/ファイル名: podcast/  空白/&amp;=AND  |=OR">
       <div id="lopts">
         <span id="cnt"></span>
         <label><input type="checkbox" id="asc" checked> 古い順</label>
@@ -242,7 +242,7 @@ function badge(text,cls){
 
 /** ファイル名フィルタ
  *  & = AND（条項の積）、| = OR（条項内の和）、空白 = 語の AND
- *  例: (ハライチ|podcast) & 2024  →  ハライチ|podcast & 2024
+ *  ディレクトリも対象。例: podcast/  /  ハライチ|podcast & 2024
  *  括弧は無視。従来の "a b|c" も (a∧b)∨c のまま。
  */
 function parseNameFilter(s){
@@ -258,15 +258,21 @@ function parseNameFilter(s){
   }).filter(Boolean);
   return andClauses.length?andClauses:null;
 }
-function matchNameFilter(name, andClauses){
+function filterHaystack(f){
+  // 相対パス(ディレクトリ含む)+ファイル名。区切りは / に揃える
+  const rel=(f.rel||f.name||'').replace(/\\/g,'/');
+  const name=f.name||'';
+  return (rel+' '+name).toLowerCase();
+}
+function matchNameFilter(f, andClauses){
   if(!andClauses) return true;
-  const n=(name||'').toLowerCase();
+  const n=typeof f==='string'?f.toLowerCase():filterHaystack(f);
   // すべての AND 条項を満たす。各条項はいずれかの OR 代替が語すべて一致
   return andClauses.every(orAlts=>orAlts.some(words=>words.every(t=>n.includes(t))));
 }
 function renderFiles(){
   const groups=parseNameFilter(nfBox.value);
-  let arr=fileData.filter(f=>matchNameFilter(f.name, groups));
+  let arr=fileData.filter(f=>matchNameFilter(f, groups));
   if(ascChk.checked) arr=[...arr].reverse();
   const total=fileData.length;
   cnt.textContent=groups?`${arr.length}/${total}件`:`${arr.length}件`;
@@ -524,7 +530,7 @@ function runQuery(){
     mode='search';
     let r=await (await fetch('/api/search?query='+encodeURIComponent(v))).json();
     const groups=parseNameFilter(nfBox.value);
-    if(groups) r=r.filter(x=>matchNameFilter(x.name, groups));
+    if(groups) r=r.filter(x=>matchNameFilter(x, groups));
     cnt.textContent=`検索結果 ${r.length}件`;
     list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
     r.forEach(x=>{
