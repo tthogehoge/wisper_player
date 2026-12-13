@@ -49,6 +49,9 @@ mark{background:#ffe066}
 #tr-pane{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px}
 #trhead{margin:0 0 4px;font-weight:bold;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #trhead .title{flex:1;min-width:0;word-break:break-all}
+#tr-title{cursor:pointer;text-decoration:underline;text-decoration-color:#94a3b8;text-underline-offset:2px}
+#tr-title:hover{color:#1d4ed8;text-decoration-color:#1d4ed8}
+#tr-title.empty{cursor:default;text-decoration:none;color:inherit}
 #tr{flex:1;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;position:relative;min-height:0}
 .seg{padding:3px 4px;line-height:1.6}
 .seg.seekable{cursor:pointer}
@@ -112,7 +115,7 @@ mark{background:#ffe066}
       <div id="trhead">
         <button type="button" class="playbtn" id="tr-play" title="このファイルを再生" disabled>▶</button>
         <span class="label" style="font-weight:normal;color:#888;font-size:.85em">文字起こし</span>
-        <span class="title" id="tr-title">—</span>
+        <span class="title empty" id="tr-title">—</span>
       </div>
       <div id="summary"></div>
       <div id="tr"><div class="muted">左の一覧からファイルを選んでください（名前クリック=表示、▶=再生）</div></div>
@@ -194,6 +197,18 @@ nowName.addEventListener('click',()=>{
   if(playId==null)return;
   const name=nowName.textContent.trim();
   viewFile(playId, name||undefined);
+});
+
+function setTrTitle(name){
+  const t=(name==null||name==='')?'—':String(name);
+  trTitle.textContent=t;
+  trTitle.classList.toggle('empty', t==='—'||!String(name||'').trim());
+}
+// 文字起こしヘッダのファイル名クリックで左一覧の該当行へスクロール
+trTitle.addEventListener('click',()=>{
+  if(viewId==null)return;
+  const el=list.querySelector(`li[data-id="${viewId}"]`);
+  if(el) el.scrollIntoView({block:'nearest'});
 });
 
 let playId=null, viewId=null, lastSent=0, advancing=false;
@@ -316,7 +331,7 @@ ascChk.onchange=()=>{if(mode==='files')renderFiles()};
 
 function viewFile(id, name, seekTime){
   viewId=id;
-  trTitle.textContent=name||fileOf(id)?.name||('#'+id);
+  setTrTitle(name||fileOf(id)?.name||('#'+id));
   trPlay.disabled=false;
   trPlay.onclick=()=>{
     const f=fileOf(id);
@@ -477,7 +492,7 @@ function play(id,start,name,auto=true){
   setNowName(name||fileOf(id)?.name||'');
   // 再生開始時は文字起こしも同じファイルに合わせ、行シークを有効化
   viewId=id;
-  trTitle.textContent=name||fileOf(id)?.name||('#'+id);
+  setTrTitle(name||fileOf(id)?.name||('#'+id));
   trPlay.disabled=false;
   trPlay.onclick=()=>{
     const f=fileOf(id);
@@ -553,7 +568,7 @@ function renderSearchHits(r, scrollTop){
   cnt.textContent=`検索結果 ${r.length}件`;
   list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
   r.forEach(x=>{
-    const li=document.createElement('li');
+    const li=document.createElement('li'); li.dataset.id=x.id;
     if(playId!=null&&x.id===playId) li.classList.add('playing');
     if(viewId!=null&&x.id===viewId&&x.id!==playId) li.classList.add('viewing');
     const row=document.createElement('div'); row.className='row';
