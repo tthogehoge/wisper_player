@@ -604,21 +604,40 @@ function runQuery(){
 }
 function saveListState(){
   try{
-    sessionStorage.setItem('radio-list-state', JSON.stringify({
-      mode, q:qbox.value, nf:nfBox.value,
-      hits: mode==='search'?searchHits:[]
-    }));
+    const payload={mode, q:qbox.value, nf:nfBox.value};
+    if(mode==='search' && searchHits.length){
+      const withHits=JSON.stringify({...payload, hits:searchHits});
+      // localStorage 上限を意識（大きすぎる結果はクエリだけ残して復元時に再検索）
+      if(withHits.length < 2000000){
+        localStorage.setItem('radio-list-state', withHits);
+        return;
+      }
+    }
+    localStorage.setItem('radio-list-state', JSON.stringify(payload));
   }catch(_){}
 }
 function restoreListState(){
   try{
-    const raw=sessionStorage.getItem('radio-list-state');
+    // sessionStorage からの移行
+    let raw=localStorage.getItem('radio-list-state');
+    if(!raw){
+      raw=sessionStorage.getItem('radio-list-state');
+      if(raw){
+        try{ localStorage.setItem('radio-list-state', raw); }catch(_){}
+        try{ sessionStorage.removeItem('radio-list-state'); }catch(_){}
+      }
+    }
     if(!raw) return false;
     const st=JSON.parse(raw);
     if(st.q!=null) qbox.value=st.q;
     if(st.nf!=null) nfBox.value=st.nf;
-    if(st.mode==='search' && st.q && Array.isArray(st.hits) && st.hits.length){
-      renderSearchHits(st.hits, false);
+    if(st.mode==='search' && st.q){
+      if(Array.isArray(st.hits) && st.hits.length){
+        renderSearchHits(st.hits, false);
+        return true;
+      }
+      // hits が無い/空でもクエリは復元して再検索
+      runQuery();
       return true;
     }
   }catch(_){}
