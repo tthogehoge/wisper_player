@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """標準ライブラリのみの検索+再生サーバー(一人用・LAN内向け)。"""
-import os, sqlite3, json, pathlib, re, mimetypes, time
+import os, sqlite3, json, pathlib, re, mimetypes, time, signal, sys
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
+import speaker
 
 def _parse_roots(env_val: str):
     """RADIO_DIR を : 区切りで複数ルートに。空要素は無視。後方互換で単一パスも可。"""
@@ -198,6 +199,26 @@ def search(query, limit=50):
     return rows
 
 
+def _audio_path(fid):
+    """id → 実在する音声ファイルの絶対パス(無ければ None)。"""
+    r = q("SELECT path FROM files WHERE id=?", (fid,))
+    if not r:
+        return None
+    p = pathlib.Path(r[0]["path"])
+    return str(p.resolve()) if p.is_file() else None
+
+def _save_progress(fid, pos):
+    w("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
+         ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
+      (int(fid), float(pos)))
+
+def _speaker_next(fid):
+    n = next_file(fid)
+    return {"id": n["id"], "start": 0.0} if n else None
+
+# サーバー側スピーカー出力(mpv)。mpv が無い/SPEAKER_ENABLE=0 のときは UI に出ない
+SPEAKER = speaker.Speaker(_audio_path, _save_progress, _speaker_next)
+
 def _api_key_ok(headers) -> bool:
     if not TRANSCRIPT_API_KEY:
         return True
@@ -300,10 +321,10 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def send_json(self, obj):
+    def send_json(self, obj, code=200):
         b = json.dumps(obj, ensure_ascii=False).encode()
         try:
-            self.send_response(200)
+            self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
@@ -334,6 +355,10 @@ class H(BaseHTTPRequestHandler):
             for r in rows:
                 r["name"] = pathlib.Path(r["path"]).name; del r["path"]
             self.send_json(rows)
+        elif u.path == "/api/speaker/status":
+            self.send_json(SPEAKER.status())
+        elif u.path == "/api/speaker/devices":
+            self.speaker_call(SPEAKER.devices)
         elif m := re.fullmatch(r"/api/next/(\d+)", u.path):
             self.send_json(next_file(int(m[1])))
         elif m := re.fullmatch(r"/api/transcript/(\d+)", u.path):
@@ -361,6 +386,8 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(204); self.end_headers()
             except (BrokenPipeError, ConnectionResetError):
                 pass
+        elif path.startswith("/api/speaker/"):
+            self.handle_speaker(path[len("/api/speaker/"):])
         elif path == "/api/claim":
             self.handle_claim()
         elif path == "/api/release":
@@ -369,6 +396,45 @@ class H(BaseHTTPRequestHandler):
             self.ingest_transcript()
         else:
             self.send_error(404)
+
+    def speaker_call(self, fn, *args, **kw):
+        try:
+            res = fn(*args, **kw)
+        except speaker.SpeakerError as e:
+            return self.send_json({"ok": False, "error": str(e)}, 503)
+        self.send_json(res if isinstance(res, dict) else {"ok": True})
+
+    def handle_speaker(self, action):
+        """サーバーのスピーカー操作。play/pause/seek/stop/set(volume,device,compress,auto)。"""
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            d = json.loads(self.rfile.read(n)) if n else {}
+            if not isinstance(d, dict):
+                raise ValueError
+        except Exception:
+            return self.send_error(400)
+        try:
+            if action == "play":
+                queue = d.get("queue")
+                if queue is not None:
+                    queue = [{"id": int(x["id"]), "start": float(x.get("start") or 0)} for x in queue]
+                args = (int(d["id"]), float(d.get("start") or 0))
+                kw = {"queue": queue, "compress": d.get("compress"), "auto": d.get("auto")}
+            elif action == "pause":
+                args, kw = (), {"paused": d.get("paused")}
+            elif action == "seek":
+                args, kw = (float(d["pos"]),), {}
+            elif action == "stop":
+                args, kw = (), {}
+            elif action == "set":
+                args, kw = (), {k: d[k] for k in ("volume", "device", "compress", "auto") if k in d}
+            else:
+                return self.send_error(404)
+        except (KeyError, TypeError, ValueError):
+            return self.send_error(400)
+        fn = {"play": SPEAKER.play, "pause": SPEAKER.pause, "seek": SPEAKER.seek,
+              "stop": SPEAKER.stop, "set": SPEAKER.configure}[action]
+        self.speaker_call(fn, *args, **kw)
 
     def handle_claim(self):
         """未処理1件を割当。JSON: {id,name,mtime,size,audio,claim_until,remaining,in_progress}
@@ -523,4 +589,8 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     roots_s = ":".join(str(r) for r in ROOTS)
     print(f"http://{HOST}:{PORT}  (RADIO_DIR={roots_s}, DB={DB})")
+    if speaker.available():
+        print("speaker: mpv 出力を利用可能")
+    # SIGTERM でも atexit を走らせ、常駐 mpv を確実に終了させる
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

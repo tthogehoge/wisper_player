@@ -45,6 +45,14 @@ mark{background:#ffe066}
 #now-name.empty{cursor:default;text-decoration:none;color:#333}
 
 #player{width:100%;height:40px}
+#spk{display:none;align-items:center;gap:8px;flex-wrap:wrap;min-height:40px}
+#player-pane.server #player{display:none}
+#player-pane.server #spk{display:flex}
+#spk-seek{flex:1;min-width:120px}
+#spk-time{font-variant-numeric:tabular-nums;color:#555;font-size:.9em}
+#spk-vol{width:80px}
+#spk-dev{max-width:200px}
+#spk-err{display:none;margin-top:4px;color:#b91c1c;font-size:.85em}
 #opts{margin:6px 0 0;font-size:.9em}
 #tr-pane{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px}
 #trhead{margin:0 0 4px;font-weight:bold;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -105,7 +113,18 @@ mark{background:#ffe066}
     <div id="player-pane">
       <div id="now"><span class="label">再生中</span><span id="now-name">&nbsp;</span></div>
       <audio id="player" controls preload="metadata"></audio>
+      <div id="spk">
+        <button type="button" class="playbtn" id="spk-toggle" title="再生/一時停止">▶</button>
+        <input type="range" id="spk-seek" min="0" max="1" step="1" value="0">
+        <span id="spk-time">00:00:00 / 00:00:00</span>
+        <label title="サーバー側の音量">🔈 <input type="range" id="spk-vol" min="0" max="100" step="1" value="100"></label>
+        <select id="spk-dev" title="サーバーの出力デバイス"></select>
+      </div>
+      <div id="spk-err"></div>
       <div id="opts">
+        <label id="out-wrap" hidden title="音の出力先。サーバーのスピーカーを選ぶとブラウザを閉じても再生が続きます">出力
+          <select id="out"><option value="browser">ブラウザ</option><option value="server">サーバーのスピーカー</option></select>
+        </label>
         <label><input type="checkbox" id="auto" checked> 終わったら次(一覧の順)を連続再生</label>
         <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
         <label style="margin-left:12px" title="大きな音と小さな音の差を抑えて聞きやすくします（元ファイルは変更しません）"><input type="checkbox" id="compress" checked> 音量差を抑える</label>
@@ -375,7 +394,9 @@ async function loadTranscript(id, force=false, seekTime){
     const t=document.createElement('time'); t.textContent=fmt(s.start);
     d.append(t,document.createTextNode(s.text));
     d.onclick=()=>{
-      if(playId===id){
+      if(playId===id && outMode==='server' && spk.id===id){
+        spkSeekPlay(s.start);
+      }else if(playId===id && outMode==='browser'){
         p.currentTime=s.start;
         p.play();
         updateCur(true);
@@ -427,7 +448,7 @@ function findIdx(t){
 function updateCur(force){
   // 追従ハイライトは「表示中の文字起こし」が再生中ファイルのときだけ
   if(viewId!==playId||!segs.length)return;
-  const i=findIdx(p.currentTime||0);
+  const i=findIdx(curTime());
   if(i===curIdx&&!force)return;
   if(curIdx>=0&&segEls[curIdx])segEls[curIdx].classList.remove('cur');
   curIdx=i;
@@ -440,6 +461,144 @@ function updateCur(force){
     tr.scrollTo({top:Math.max(0,top),behavior:'smooth'});
   }
 }
+
+// ---- 出力先: ブラウザ / サーバーのスピーカー(mpv) ----
+const outSel=$('out'), outWrap=$('out-wrap'), pane=$('player-pane'),
+      spkToggle=$('spk-toggle'), spkSeek=$('spk-seek'), spkTime=$('spk-time'),
+      spkVol=$('spk-vol'), spkDev=$('spk-dev'), spkErr=$('spk-err');
+let outMode='browser', spk={id:null,pos:0,duration:0,paused:false}, spkTimer=null, spkDrag=false, volT=null;
+const curTime=()=>outMode==='server'?(spk.pos||0):(p.currentTime||0);
+
+function showSpkErr(m){ spkErr.textContent=m||''; spkErr.style.display=m?'block':'none'; }
+async function spkApi(action,body){
+  const r=await fetch('/api/speaker/'+action,{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  let j=null; try{ j=await r.json() }catch(_){}
+  if(!r.ok){ showSpkErr((j&&j.error)||('HTTP '+r.status)); throw new Error('speaker '+action); }
+  showSpkErr('');
+  return j;
+}
+// 連続再生キュー: 現在の一覧(フィルタ後/検索結果)で id の次以降
+function upcoming(id){
+  const i=listQueue.findIndex(x=>x.id===id);
+  return (i<0?listQueue:listQueue.slice(i+1)).map(x=>({id:x.id,start:x.start||0}));
+}
+async function spkPlay(id,start){
+  try{
+    await spkApi('play',{id,start,queue:upcoming(id),compress:compressChk.checked,auto:autoChk.checked});
+  }catch(_){}
+  pollSpk();
+}
+async function spkSeekPlay(t){
+  try{ await spkApi('seek',{pos:t}); await spkApi('pause',{paused:false}); spk.pos=t; }catch(_){}
+  updateCur(true); pollSpk();
+}
+async function pollSpk(){
+  if(outMode!=='server')return;
+  try{
+    const st=await (await fetch('/api/speaker/status')).json();
+    if(outMode==='server') applySpk(st);
+  }catch(_){}
+}
+function applySpk(st){
+  const prevId=spk.id;
+  spk=st;
+  if(st.error) showSpkErr(st.error);
+  if(st.id!=null && st.id!==playId){
+    // サーバー側の連続再生が次へ進んだ / 別の画面から再生された
+    showPlaying(st.id, fileOf(st.id)?.name);
+    loadFiles();
+  }else if(prevId!=null && st.id==null){
+    loadFiles();  // 再生終了/停止 → 一覧の位置バッジを更新
+  }
+  spkToggle.textContent=(st.id!=null&&!st.paused)?'⏸':'▶';
+  if(!spkDrag){
+    spkSeek.max=Math.max(1,Math.floor(st.duration||0));
+    spkSeek.value=Math.floor(st.pos||0);
+    spkTime.textContent=fmt(st.pos||0)+' / '+fmt(st.duration||0);
+  }
+  if(document.activeElement!==spkVol) spkVol.value=Math.min(100,st.volume);
+  updateCur(false);
+}
+async function loadDevices(){
+  try{
+    const r=await (await fetch('/api/speaker/devices')).json();
+    if(r.error) showSpkErr(r.error);
+    spkDev.innerHTML='';
+    (r.devices||[]).forEach(d=>{
+      const o=document.createElement('option');
+      o.value=d.name; o.textContent=d.description||d.name; o.title=d.name;
+      if(d.name===r.current) o.selected=true;
+      spkDev.appendChild(o);
+    });
+  }catch(_){}
+}
+function setOutMode(m){
+  outMode=m;
+  pane.classList.toggle('server', m==='server');
+  outSel.value=m;
+  clearInterval(spkTimer); spkTimer=null;
+  if(m==='server'){ spkTimer=setInterval(pollSpk,1000); loadDevices(); }
+  else showSpkErr('');
+}
+outSel.onchange=async()=>{
+  const to=outSel.value;
+  if(to===outMode)return;
+  localStorage.setItem('radio-output',to);
+  if(to==='server'){
+    // ブラウザで再生中なら、その位置からサーバーで再生を引き継ぐ
+    const wasPlaying=playId!=null&&!p.paused&&!p.ended, pos=p.currentTime||0;
+    p.pause();
+    setOutMode('server');
+    if(wasPlaying) await spkPlay(playId,pos); else await pollSpk();
+  }else{
+    const id=spk.id!=null?spk.id:playId;
+    const wasPlaying=spk.id!=null&&!spk.paused;
+    const pos=spk.id!=null?(spk.pos||0):(fileOf(id)?.pos||0);
+    try{ await spkApi('stop') }catch(_){}
+    setOutMode('browser');
+    if(id!=null){
+      p.src='/audio/'+id;
+      p.addEventListener('loadedmetadata',()=>{
+        p.currentTime=pos; if(wasPlaying)p.play(); updateCur(true);
+      },{once:true});
+    }
+  }
+};
+async function initOutput(){
+  let avail=false;
+  try{ avail=!!(await (await fetch('/api/speaker/status')).json()).available }catch(_){}
+  outWrap.hidden=!avail;
+  if(avail && localStorage.getItem('radio-output')==='server'){
+    setOutMode('server');
+    await pollSpk();
+  }
+}
+spkToggle.onclick=async()=>{
+  if(spk.id==null){  // 停止中: 表示中のファイルを前回位置から再生
+    if(playId!=null){ const f=fileOf(playId); play(playId,(f&&f.pos>5)?f.pos:0,nowName.textContent.trim()||f?.name); }
+    return;
+  }
+  try{ await spkApi('pause',{paused:!spk.paused}) }catch(_){}
+  pollSpk();
+};
+spkSeek.addEventListener('input',()=>{
+  spkDrag=true; spkTime.textContent=fmt(+spkSeek.value)+' / '+fmt(spk.duration||0);
+});
+spkSeek.addEventListener('change',async()=>{
+  spkDrag=false;
+  if(spk.id==null)return;
+  try{ await spkApi('seek',{pos:+spkSeek.value}) }catch(_){}
+  pollSpk();
+});
+spkVol.addEventListener('input',()=>{
+  clearTimeout(volT);
+  volT=setTimeout(()=>spkApi('set',{volume:+spkVol.value}).catch(()=>{}),120);
+});
+spkDev.onchange=()=>spkApi('set',{device:spkDev.value}).catch(()=>{});
+autoChk.addEventListener('change',()=>{
+  if(outMode==='server') spkApi('set',{auto:autoChk.checked}).catch(()=>{});
+});
 
 // 音量差抑制（Web Audio DynamicsCompressor）。元ファイルは変更しない。
 let audioCtx=null, mediaSrc=null, compressor=null, compressWired=false;
@@ -478,6 +637,7 @@ compressChk.addEventListener('change',()=>{
   const on=compressChk.checked;
   localStorage.setItem('radio-compress', on?'1':'0');
   applyCompress(on);
+  if(outMode==='server') spkApi('set',{compress:on}).catch(()=>{});  // サーバー出力は mpv 側のコンプレッサ
 });
 // ユーザー操作後に AudioContext を resume（自動再生制限対策）
 p.addEventListener('play',()=>{ if(audioCtx&&audioCtx.state==='suspended') audioCtx.resume(); });
@@ -487,7 +647,8 @@ function post(id,pos){
     headers:{'Content-Type':'application/json'},body:JSON.stringify({id,pos})});
 }
 
-function play(id,start,name,auto=true){
+// 再生中表示(ファイル名・文字起こし・一覧)を id に合わせる。音は鳴らさない
+function showPlaying(id,name){
   playId=id;
   setNowName(name||fileOf(id)?.name||'');
   // 再生開始時は文字起こしも同じファイルに合わせ、行シークを有効化
@@ -500,6 +661,11 @@ function play(id,start,name,auto=true){
   };
   loadTranscript(id, true);
   markList(true,false);
+}
+
+function play(id,start,name,auto=true){
+  showPlaying(id,name);
+  if(outMode==='server') return spkPlay(id,start);
   const src='/audio/'+id;
   const go=()=>{p.currentTime=start; if(auto)p.play(); updateCur(true)};
   if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
@@ -507,6 +673,7 @@ function play(id,start,name,auto=true){
 }
 
 function save(){
+  if(outMode==='server')return;  // サーバー出力中の位置はサーバーが保存する
   if(playId==null||advancing||p.ended||!isFinite(p.currentTime))return;
   navigator.sendBeacon('/api/progress',
     new Blob([JSON.stringify({id:playId,pos:p.currentTime})],{type:'application/json'}));
@@ -542,6 +709,7 @@ p.addEventListener('ended',async()=>{
 
 async function init(){
   await loadFiles();
+  await initOutput();
   // 本文検索結果があれば一覧を戻す（連続再生・再読込で消さない）
   if(!restoreListState() && mode==='files'){
     /* loadFiles 済み */
@@ -551,10 +719,10 @@ async function init(){
     // 前回位置をセットするだけ（自動再生はしない）
     playId=r[0].id;
     setNowName(r[0].name);
-    p.src='/audio/'+r[0].id;
+    if(outMode==='browser') p.src='/audio/'+r[0].id;
     viewFile(r[0].id, r[0].name);
     markList(true,false);
-    p.addEventListener('loadedmetadata',()=>{p.currentTime=r[0].pos;updateCur(true)},{once:true});
+    if(outMode==='browser') p.addEventListener('loadedmetadata',()=>{p.currentTime=r[0].pos;updateCur(true)},{once:true});
   }
 }
 init();

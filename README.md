@@ -7,6 +7,7 @@
   検索ボックスに入力すると、同じペインが検索結果に切り替わり、空にすると一覧に戻ります。
 - 右: プレイヤーと文字起こし(済のファイルのみ。再生位置に追従、行クリックでシーク)。
   文字起こし待ちのファイルを開いていると、完了後に自動で表示されます。
+- 音の出力先はブラウザ、またはサーバーのスピーカー(下記「サーバーのスピーカーで再生」)を選べます。
 - 再生位置はサーバー(SQLite)に保存。聴き終わると日時順で次のファイルを自動再生(ON/OFF可)。
 - 日時順: ファイル名中の14桁(YYYYMMDDhhmmss)、無ければ更新時刻。
 - 更新から5分以内のファイルは「録音中?」と表示し、再生・文字起こしの対象外にします。
@@ -40,6 +41,31 @@ python indexer.py
 ```
 GPU: `WHISPER_DEVICE=cuda WHISPER_COMPUTE=float16` / CPUが遅い: `WHISPER_MODEL=medium`
 HFトークン警告は無視可(`HF_TOKEN` 設定で解消、取得後は `HF_HUB_OFFLINE=1` も可)。
+
+## サーバーのスピーカーで再生
+ブラウザではなく、`app.py` を動かしているマシンのスピーカー(デバイス)から音を出せます。
+プレイヤー下の「出力」で「サーバーのスピーカー」を選ぶと切り替わり、ブラウザを閉じても再生が続きます。
+再生中にブラウザ⇄サーバーを切り替えると、その位置から引き継ぎます。
+
+- 再生には [mpv](https://mpv.io/) が必要です(`sudo apt install mpv`)。無い場合や `SPEAKER_ENABLE=0` のときは「出力」自体が表示されません。
+- 操作は再生/一時停止・シーク・音量・出力デバイス選択。文字起こしの追従、行クリックでのシーク、
+  「終わったら次を連続再生」(一覧の表示順)、「音量差を抑える」(mpv の acompressor で近似)も同様に使えます。
+- 再生位置は5秒ごとにサーバーが DB へ保存します(ブラウザ再生と共通)。
+- 出力先の選択はブラウザごとに記憶されます。
+
+環境変数(すべて任意):
+```
+SPEAKER_DEVICE=alsa/plughw:CARD=Device,DEV=0   # 既定の出力デバイス。UIの一覧(mpv --audio-device=help)の名前
+SPEAKER_AO=alsa                                # ao ドライバ(alsa / pulse / pipewire)
+SPEAKER_MPV=/usr/bin/mpv                       # mpv のパス
+SPEAKER_COMPRESS_AF='lavfi=[acompressor=threshold=0.04:ratio=8:attack=5:release=200:knee=8:makeup=3]'
+SPEAKER_ENABLE=0                               # 無効化
+```
+注意:
+- API(`/api/speaker/*`)も他と同様に認証なしです。`HOST=0.0.0.0` で公開する場合は LAN/VPN 内に限ってください(誰でも再生できます)。
+- systemd のシステムサービスから PulseAudio/PipeWire を使う場合は、そのユーザーの `XDG_RUNTIME_DIR`
+  (例: `Environment=XDG_RUNTIME_DIR=/run/user/1000`)が必要です。ALSA 直なら実行ユーザーが `audio` グループに入っていれば動きます。
+- サーバー再生中の連続再生キューは、再生開始時点の一覧の表示順で確定します(その後に一覧を絞り込んでも変わりません)。
 
 ## 他PCで文字起こしして API で送る
 `indexer.py` が重い場合、別マシンがサーバーから仕事を受け取り、音声を HTTP で取得して文字起こしし、結果だけ返します(共有ストレージ不要)。
