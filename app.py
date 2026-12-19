@@ -36,6 +36,11 @@ def ensure_schema(con):
       text, file_id UNINDEXED, start UNINDEXED, tokenize='trigram');
     CREATE TABLE IF NOT EXISTS progress(
       file_id INTEGER PRIMARY KEY, pos REAL, updated REAL);
+    CREATE TABLE IF NOT EXISTS now_playing(
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      file_id INTEGER NOT NULL,
+      pos REAL NOT NULL,
+      updated REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS summaries(
       file_id INTEGER PRIMARY KEY,
       text TEXT NOT NULL,
@@ -208,9 +213,33 @@ def _audio_path(fid):
     return str(p.resolve()) if p.is_file() else None
 
 def _save_progress(fid, pos):
-    w("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
-         ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
-      (int(fid), float(pos)))
+    """ファイル別の再生位置(progress)と、全クライアント共通の「いま再生中」(now_playing)を同時に保存。"""
+    fid, pos = int(fid), float(pos)
+    con = sqlite3.connect(DB, timeout=30)
+    try:
+        con.execute("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
+                       ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
+                    (fid, pos))
+        con.execute("""INSERT INTO now_playing(id,file_id,pos,updated) VALUES(1,?,?,strftime('%s','now'))
+                       ON CONFLICT(id) DO UPDATE SET file_id=excluded.file_id, pos=excluded.pos,
+                                                     updated=excluded.updated""", (fid, pos))
+        con.commit()
+    finally:
+        con.close()
+
+def now_playing():
+    """サーバーが保持する「いま再生中のファイルと位置」。どのブラウザからでも同じ値を返す。
+    未記録(旧DB)のときは、最後に位置を保存したファイルで代用する。"""
+    rows = q("""SELECT f.id, f.path, n.pos, n.updated FROM now_playing n
+                JOIN files f ON f.id=n.file_id""")
+    if not rows:
+        rows = q("""SELECT f.id, f.path, p.pos, p.updated FROM progress p
+                    JOIN files f ON f.id=p.file_id ORDER BY p.updated DESC LIMIT 1""")
+    if not rows or not pathlib.Path(rows[0]["path"]).exists():
+        return None
+    r = rows[0]
+    return {"id": r["id"], "name": pathlib.Path(r["path"]).name,
+            "pos": r["pos"] or 0, "updated": r["updated"]}
 
 def _speaker_next(fid):
     n = next_file(fid)
@@ -348,6 +377,8 @@ class H(BaseHTTPRequestHandler):
             self.send_json(search(v) if v else [])
         elif u.path == "/api/files":
             self.send_json(file_list())
+        elif u.path == "/api/now":
+            self.send_json(now_playing())
         elif u.path == "/api/recent":
             rows = q("""SELECT f.id, f.path, p.pos FROM progress p
                         JOIN files f ON f.id=p.file_id
@@ -377,9 +408,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 d = json.loads(self.rfile.read(n))
-                w("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
-                     ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
-                  (int(d["id"]), float(d["pos"])))
+                _save_progress(d["id"], d["pos"])
             except Exception:
                 return self.send_error(400)
             try:

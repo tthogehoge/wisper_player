@@ -566,17 +566,22 @@ outSel.onchange=async()=>{
   }
 };
 async function initOutput(){
-  let avail=false;
-  try{ avail=!!(await (await fetch('/api/speaker/status')).json()).available }catch(_){}
+  let avail=false, active=false;
+  try{ const st=await (await fetch('/api/speaker/status')).json(); avail=!!st.available; active=st.id!=null }catch(_){}
   outWrap.hidden=!avail;
-  if(avail && localStorage.getItem('radio-output')==='server'){
+  // サーバーが今スピーカーで再生中なら、別のブラウザで開いてもそのまま操作できるようサーバー出力にする
+  if(avail && (localStorage.getItem('radio-output')==='server' || active)){
     setOutMode('server');
     await pollSpk();
   }
 }
 spkToggle.onclick=async()=>{
-  if(spk.id==null){  // 停止中: 表示中のファイルを前回位置から再生
-    if(playId!=null){ const f=fileOf(playId); play(playId,(f&&f.pos>5)?f.pos:0,nowName.textContent.trim()||f?.name); }
+  if(spk.id==null){  // 停止中: 表示中のファイルを、サーバーが保持する位置から再生
+    if(playId!=null){
+      let pos=0;
+      try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===playId)?n.pos:(fileOf(playId)?.pos||0) }catch(_){}
+      play(playId,pos>5?pos:0,nowName.textContent.trim()||fileOf(playId)?.name);
+    }
     return;
   }
   try{ await spkApi('pause',{paused:!spk.paused}) }catch(_){}
@@ -667,9 +672,30 @@ function play(id,start,name,auto=true){
   showPlaying(id,name);
   if(outMode==='server') return spkPlay(id,start);
   const src='/audio/'+id;
-  const go=()=>{p.currentTime=start; if(auto)p.play(); updateCur(true)};
+  const go=()=>{
+    p.currentTime=start; if(auto)p.play(); updateCur(true);
+    if(auto){post(id,start).catch(()=>{}); lastSent=Date.now()}  // 「いま再生中」を即座にサーバーへ
+  };
   if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
   else go();
+}
+
+// <audio> に id を読み込み pos へ合わせる(再生はしない)
+function loadForBrowser(id,pos){
+  const src='/audio/'+id;
+  const go=()=>{p.currentTime=pos;updateCur(true)};
+  if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
+  else go();
+}
+// 他のブラウザ/端末で進んだ「いま再生中」を、こちらが再生していなければ取り込む
+async function syncNow(){
+  if(outMode==='server'||!p.paused)return;  // サーバー出力は状態ポーリングが追従/ブラウザ再生中は触らない
+  let n=null;
+  try{ n=await (await fetch('/api/now')).json() }catch(_){}
+  if(!n||!p.paused||outMode==='server')return;
+  if(n.id===playId&&Math.abs((p.currentTime||0)-n.pos)<3)return;
+  showPlaying(n.id,n.name);
+  loadForBrowser(n.id,n.pos);
 }
 
 function save(){
@@ -684,8 +710,11 @@ p.addEventListener('timeupdate',()=>{
 });
 p.addEventListener('seeked',()=>updateCur(false));
 p.addEventListener('pause',save);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
-window.addEventListener('pagehide',save);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){ if(!p.paused)save() }  // 再生していないタブは保存しない(他端末の位置を上書きしない)
+  else syncNow();
+});
+window.addEventListener('pagehide',()=>{ if(!p.paused)save() });
 
 function nextInList(finishedId){
   if(!listQueue.length) return null;
@@ -714,15 +743,14 @@ async function init(){
   if(!restoreListState() && mode==='files'){
     /* loadFiles 済み */
   }
-  const r=await (await fetch('/api/recent')).json();
-  if(r.length&&playId==null){
-    // 前回位置をセットするだけ（自動再生はしない）
-    playId=r[0].id;
-    setNowName(r[0].name);
-    if(outMode==='browser') p.src='/audio/'+r[0].id;
-    viewFile(r[0].id, r[0].name);
+  // サーバーが保持する「いま再生中」へ合わせる（自動再生はしない。▶で続きから）
+  const n=await (await fetch('/api/now')).json();
+  if(n&&playId==null){
+    playId=n.id;
+    setNowName(n.name);
+    if(outMode==='browser') loadForBrowser(n.id,n.pos);
+    viewFile(n.id, n.name);
     markList(true,false);
-    if(outMode==='browser') p.addEventListener('loadedmetadata',()=>{p.currentTime=r[0].pos;updateCur(true)},{once:true});
   }
 }
 init();

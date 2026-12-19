@@ -237,6 +237,7 @@ class Speaker:
         self.fid = fid
         self.error = None
         self._last_save = time.time()
+        self.save_pos(fid, float(start))  # 「いま再生中」を即座にサーバーへ記録
 
     def _save_current(self):
         if self.fid is None:
