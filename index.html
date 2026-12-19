@@ -467,6 +467,7 @@ const outSel=$('out'), outWrap=$('out-wrap'), pane=$('player-pane'),
       spkToggle=$('spk-toggle'), spkSeek=$('spk-seek'), spkTime=$('spk-time'),
       spkVol=$('spk-vol'), spkDev=$('spk-dev'), spkErr=$('spk-err');
 let outMode='browser', spk={id:null,pos:0,duration:0,paused:false}, spkTimer=null, spkDrag=false, volT=null;
+let idlePos=0, idleDur=0;  // サーバー停止中に表示する、保持された位置
 const curTime=()=>outMode==='server'?(spk.pos||0):(p.currentTime||0);
 
 function showSpkErr(m){ spkErr.textContent=m||''; spkErr.style.display=m?'block':'none'; }
@@ -509,15 +510,17 @@ function applySpk(st){
     showPlaying(st.id, fileOf(st.id)?.name);
     loadFiles();
   }else if(prevId!=null && st.id==null){
-    loadFiles();  // 再生終了/停止 → 一覧の位置バッジを更新
+    idlePos=0; idleDur=0;  // 再生が終わった(位置は0に戻っている)
+    loadFiles();           // 一覧の位置バッジを更新
   }
   spkToggle.textContent=(st.id!=null&&!st.paused)?'⏸':'▶';
   if(!spkDrag){
-    spkSeek.max=Math.max(1,Math.floor(st.duration||0));
-    spkSeek.value=Math.floor(st.pos||0);
-    spkTime.textContent=fmt(st.pos||0)+' / '+fmt(st.duration||0);
+    const pos=st.id!=null?(st.pos||0):idlePos, dur=st.id!=null?(st.duration||0):idleDur;
+    spkSeek.max=Math.max(1,Math.floor(dur));
+    spkSeek.value=Math.floor(pos);
+    spkTime.textContent=fmt(pos)+' / '+(dur?fmt(dur):'--:--:--');
   }
-  if(document.activeElement!==spkVol) spkVol.value=Math.min(100,st.volume);
+  if(st.volume!=null && document.activeElement!==spkVol) spkVol.value=Math.min(100,st.volume);
   updateCur(false);
 }
 async function loadDevices(){
@@ -538,7 +541,10 @@ function setOutMode(m){
   pane.classList.toggle('server', m==='server');
   outSel.value=m;
   clearInterval(spkTimer); spkTimer=null;
-  if(m==='server'){ spkTimer=setInterval(pollSpk,1000); loadDevices(); }
+  if(m==='server'){
+    spk={id:null,pos:0,duration:0,paused:false};  // 前回のサーバー状態を持ち越さない(終了と誤判定しない)
+    spkTimer=setInterval(pollSpk,1000); loadDevices();
+  }
   else showSpkErr('');
 }
 outSel.onchange=async()=>{
@@ -546,23 +552,33 @@ outSel.onchange=async()=>{
   if(to===outMode)return;
   localStorage.setItem('radio-output',to);
   if(to==='server'){
-    // ブラウザで再生中なら、その位置からサーバーで再生を引き継ぐ
-    const wasPlaying=playId!=null&&!p.paused&&!p.ended, pos=p.currentTime||0;
+    // ブラウザの再生位置をサーバーへ引き継ぐ(再生中なら続けて再生、停止中なら位置だけ共有)
+    const loaded=playId!=null&&p.readyState>=1;
+    const wasPlaying=loaded&&!p.paused&&!p.ended, pos=loaded?(p.currentTime||0):0;
     p.pause();
     setOutMode('server');
-    if(wasPlaying) await spkPlay(playId,pos); else await pollSpk();
+    if(wasPlaying){
+      await spkPlay(playId,pos);
+    }else{
+      if(loaded){
+        idlePos=pos; idleDur=p.duration||0;
+        try{ await post(playId,pos) }catch(_){}   // 停止中の位置も「いま再生中」としてサーバーに記録
+      }
+      await pollSpk();
+    }
   }else{
-    const id=spk.id!=null?spk.id:playId;
-    const wasPlaying=spk.id!=null&&!spk.paused;
-    const pos=spk.id!=null?(spk.pos||0):(fileOf(id)?.pos||0);
+    // サーバーの「現在の」状態を取り直す(ポーリング値は最大1秒古い)
+    let st=spk;
+    try{ st=await (await fetch('/api/speaker/status')).json() }catch(_){}
+    const id=st.id!=null?st.id:playId;
+    const wasPlaying=st.id!=null&&!st.paused;
+    let pos=st.id!=null?(st.pos||0):0;
+    if(st.id==null&&id!=null){
+      try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===id)?n.pos:(fileOf(id)?.pos||0) }catch(_){}
+    }
     try{ await spkApi('stop') }catch(_){}
     setOutMode('browser');
-    if(id!=null){
-      p.src='/audio/'+id;
-      p.addEventListener('loadedmetadata',()=>{
-        p.currentTime=pos; if(wasPlaying)p.play(); updateCur(true);
-      },{once:true});
-    }
+    if(id!=null) loadForBrowser(id,pos,wasPlaying);
   }
 };
 async function initOutput(){
@@ -681,9 +697,9 @@ function play(id,start,name,auto=true){
 }
 
 // <audio> に id を読み込み pos へ合わせる(再生はしない)
-function loadForBrowser(id,pos){
+function loadForBrowser(id,pos,autoplay){
   const src='/audio/'+id;
-  const go=()=>{p.currentTime=pos;updateCur(true)};
+  const go=()=>{p.currentTime=pos;if(autoplay)p.play();updateCur(true)};
   if(!p.src.endsWith(src)){p.src=src;p.addEventListener('loadedmetadata',go,{once:true})}
   else go();
 }
@@ -700,6 +716,8 @@ async function syncNow(){
 
 function save(){
   if(outMode==='server')return;  // サーバー出力中の位置はサーバーが保存する
+  // src 差し替え直後はブラウザが位置を0に戻して timeupdate を出す。読み込み中の値は保存しない
+  if(p.readyState<1)return;
   if(playId==null||advancing||p.ended||!isFinite(p.currentTime))return;
   navigator.sendBeacon('/api/progress',
     new Blob([JSON.stringify({id:playId,pos:p.currentTime})],{type:'application/json'}));
@@ -749,6 +767,7 @@ async function init(){
     playId=n.id;
     setNowName(n.name);
     if(outMode==='browser') loadForBrowser(n.id,n.pos);
+    else if(spk.id==null){ idlePos=n.pos||0; applySpk(spk) }
     viewFile(n.id, n.name);
     markList(true,false);
   }
