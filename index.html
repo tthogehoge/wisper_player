@@ -268,7 +268,7 @@ async function loadFiles(){
   fileData=await (await fetch('/api/files')).json();
   if(mode==='search' && searchHits.length && qbox.value.trim()){
     // 本文検索結果は消さず、キューだけ同期
-    listQueue=searchHits.map(x=>({id:x.id,name:x.name,start:x.start||0}));
+    listQueue=hitsOrdered().map(x=>({id:x.id,name:x.name,start:x.start||0}));
   }else if(mode==='files'){
     renderFiles();
   }
@@ -346,7 +346,10 @@ function renderFiles(){
   markList(false,false);
   saveListState();
 }
-ascChk.onchange=()=>{if(mode==='files')renderFiles()};
+ascChk.onchange=()=>{
+  if(mode==='files') renderFiles();
+  else if(mode==='search' && searchHits.length) renderSearchHits(searchHits,false);
+};
 
 function viewFile(id, name, seekTime){
   viewId=id;
@@ -776,13 +779,21 @@ init();
 setInterval(loadFiles,30000);
 
 let t;
+// searchHits はサーバーが返した古い順(同一ファイル内は再生位置順)。「古い順」OFF ならファイル単位で逆順にする
+function hitsOrdered(){
+  if(ascChk.checked) return searchHits;
+  const g=new Map();
+  searchHits.forEach(x=>{ if(!g.has(x.id)) g.set(x.id,[]); g.get(x.id).push(x); });
+  return [...g.values()].reverse().flat();
+}
 function renderSearchHits(r, scrollTop){
   mode='search';
   searchHits=r.slice();
-  listQueue=r.map(x=>({id:x.id,name:x.name,start:x.start||0}));
-  cnt.textContent=`検索結果 ${r.length}件`;
-  list.innerHTML=r.length?'':'<div class="muted">該当なし</div>';
-  r.forEach(x=>{
+  const arr=hitsOrdered();
+  listQueue=arr.map(x=>({id:x.id,name:x.name,start:x.start||0}));
+  cnt.textContent=`検索結果 ${arr.length}件`;
+  list.innerHTML=arr.length?'':'<div class="muted">該当なし</div>';
+  arr.forEach(x=>{
     const li=document.createElement('li'); li.dataset.id=x.id;
     if(playId!=null&&x.id===playId) li.classList.add('playing');
     if(viewId!=null&&x.id===viewId&&x.id!==playId) li.classList.add('viewing');
@@ -800,8 +811,10 @@ function renderSearchHits(r, scrollTop){
   if(scrollTop) lbody.scrollTop=0;
   saveListState();
 }
+let qSeq=0;  // 検索リクエストの世代。遅れて返った古い検索の応答で結果を上書きしない
 function runQuery(){
   clearTimeout(t);
+  const my=++qSeq;
   t=setTimeout(async()=>{
     const v=qbox.value.trim();
     if(!v){
@@ -812,6 +825,7 @@ function runQuery(){
       return;
     }
     let r=await (await fetch('/api/search?query='+encodeURIComponent(v))).json();
+    if(my!==qSeq) return;  // 入力が変わった/クリアされたので破棄
     const groups=parseNameFilter(nfBox.value);
     if(groups) r=r.filter(x=>matchNameFilter(x, groups));
     renderSearchHits(r, true);

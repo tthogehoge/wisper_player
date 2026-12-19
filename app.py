@@ -187,20 +187,27 @@ def next_file(fid):
     return None
 
 def search(query, limit=50):
+    """本文検索。ヒットは日時の古い順(同一ファイル内は再生位置順)で返す。
+
+    ORDER BY rank のままだと関連度順、LIKE 側は ORDER BY 無しで登録順(ファイル検索順)になり、
+    連続再生キュー(listQueue)も古い順にならないため、最後に order_key で並べ替える。
+    """
     if len(query) >= 3:
-        rows = q("""SELECT f.id, f.path, s.start,
+        rows = q("""SELECT f.id, f.path, f.mtime, s.start,
                     snippet(segs,0,'<mark>','</mark>','…',12) AS snip
                     FROM segs s JOIN files f ON f.id=s.file_id
                     WHERE segs MATCH ? ORDER BY rank LIMIT ?""",
                  ('"' + query.replace('"', '""') + '"', limit))
     else:
-        rows = q("""SELECT f.id, f.path, s.start, s.text AS snip
+        rows = q("""SELECT f.id, f.path, f.mtime, s.start, s.text AS snip
                     FROM segs s JOIN files f ON f.id=s.file_id
-                    WHERE s.text LIKE ? LIMIT ?""", (f"%{query}%", limit))
+                    WHERE s.text LIKE ? LIMIT 5000""", (f"%{query}%",))
+    rows.sort(key=lambda r: (order_key(r["path"], r["mtime"]), r["start"] or 0))
+    rows = rows[:limit]
     for r in rows:
         r["name"] = pathlib.Path(r["path"]).name
         r["rel"] = rel_under_roots(r["path"])
-        del r["path"]
+        del r["path"], r["mtime"]
     return rows
 
 
