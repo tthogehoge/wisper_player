@@ -3,7 +3,7 @@
 import os, sqlite3, json, pathlib, re, mimetypes, time, signal, sys
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-import speaker
+import speaker, gpio_button
 
 def _parse_roots(env_val: str):
     """RADIO_DIR を : 区切りで複数ルートに。空要素は無視。後方互換で単一パスも可。"""
@@ -254,6 +254,19 @@ def _speaker_next(fid):
 
 # サーバー側スピーカー出力(mpv)。mpv が無い/SPEAKER_ENABLE=0 のときは UI に出ない
 SPEAKER = speaker.Speaker(_audio_path, _save_progress, _speaker_next)
+
+def toggle_play():
+    """GPIO ボタン等から呼ぶ再生/一時停止。再生中(一時停止中を含む)なら切替、
+    停止中なら「いま再生中」として保持されているファイルを保存位置から再生する。"""
+    try:
+        if SPEAKER.status()["id"] is not None:
+            SPEAKER.pause()
+            return
+        n = now_playing()
+        if n:
+            SPEAKER.play(n["id"], n["pos"] or 0)
+    except speaker.SpeakerError as e:
+        print("speaker:", e, flush=True)
 
 def _api_key_ok(headers) -> bool:
     if not TRANSCRIPT_API_KEY:
@@ -629,4 +642,5 @@ if __name__ == "__main__":
         print("speaker: mpv 出力を利用可能")
     # SIGTERM でも atexit を走らせ、常駐 mpv を確実に終了させる
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    gpio_button.setup(toggle_play)
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

@@ -67,6 +67,21 @@ SPEAKER_ENABLE=0                               # 無効化
   (例: `Environment=XDG_RUNTIME_DIR=/run/user/1000`)が必要です。ALSA 直なら実行ユーザーが `audio` グループに入っていれば動きます。
 - サーバー再生中の連続再生キューは、再生開始時点の一覧の表示順で確定します(その後に一覧を絞り込んでも変わりません)。
 
+## Raspberry Pi の GPIO ボタンで再生/一時停止
+サーバーのスピーカー出力(上の節)を、GPIO に繋いだボタンで操作できます。`GPIO_PLAY_PIN` を設定したときだけ有効です。
+
+- 再生中なら再生/一時停止を切り替えます(一時停止時は位置を保存)。停止中なら、保持されている「いま再生中」のファイルを保存位置から再生します。
+- 配線(既定): ボタンの片側を GPIO(BCM 番号)、もう片側を GND へ。内蔵プルアップを使うので抵抗は不要です。
+- `gpiozero` が必要です: `sudo apt install python3-gpiozero`(venv なら `--system-site-packages`、または `pip install gpiozero lgpio`)。
+- 実行ユーザーは `gpio` グループ(と音を出すなら `audio` グループ)に入れてください。
+
+```
+GPIO_PLAY_PIN=17      # ボタンの BCM 番号。未設定なら無効
+GPIO_PULL=up          # up(既定。ボタン=GND) / down(ボタン=3.3V)
+GPIO_BOUNCE_MS=50     # チャタリング除去(ミリ秒)
+```
+systemd の場合は `Environment=GPIO_PLAY_PIN=17` と `SupplementaryGroups=gpio audio` を `radio-web.service` に足します。
+
 ## 再生ファイルと位置の共有(どのブラウザでも続きから)
 「いま再生中のファイルと位置」はサーバー(SQLite の `now_playing`)が1つだけ保持し、全ブラウザで共通です。
 サーバーを再起動しても残ります(ファイル別の位置は従来どおり `progress`)。
