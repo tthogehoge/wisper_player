@@ -2,6 +2,7 @@
 """音声/動画フォルダを走査して文字起こしし、SQLite(FTS5 trigram)に保存する。"""
 import os, sqlite3, time, pathlib
 from faster_whisper import WhisperModel
+from chunked_transcribe import transcribe_file
 
 def _parse_roots(env_val: str):
     parts = [p.strip() for p in env_val.replace(";", ":").split(":") if p.strip()]
@@ -73,8 +74,7 @@ for i, (p, st) in enumerate(pending, 1):
         if model is None:
             model = WhisperModel(MODEL, device=DEVICE, compute_type=COMPUTE)
         print(f"[{i}/{total}] transcribing: {p}", flush=True)
-        segments, _ = model.transcribe(str(p), language="ja", vad_filter=True)
-        texts = [(s.text.strip(), s.start) for s in segments if s.text.strip()]
+        texts = transcribe_file(model, str(p))
     except Exception as e:
         elapsed = time.time() - t0
         remain = total - i

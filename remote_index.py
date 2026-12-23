@@ -2,6 +2,7 @@
 """サーバーから未処理1件を割当→音声をHTTP取得→ローカルで文字起こし→結果返送。
 
 共有ストレージ不要。app.py が HOST=0.0.0.0 で待ち受けていること。
+別PCにコピーする場合は chunked_transcribe.py も一緒に置くこと。
 
   export APP_URL=http://192.168.1.10:8000
   # export TRANSCRIPT_API_KEY=secret
@@ -12,6 +13,7 @@
 """
 import os, sys, json, time, pathlib, tempfile, urllib.request, urllib.error
 from faster_whisper import WhisperModel
+from chunked_transcribe import transcribe_file
 
 APP_URL = os.environ.get("APP_URL", "http://127.0.0.1:8000").rstrip("/")
 API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
@@ -135,8 +137,7 @@ def main():
                 print(f"  loading model {MODEL} ...", flush=True)
                 model = WhisperModel(MODEL, device=DEVICE, compute_type=COMPUTE)
             print(f"  transcribing ...", flush=True)
-            segments, _ = model.transcribe(str(tmp), language="ja", vad_filter=True)
-            texts = [(s.text.strip(), s.start) for s in segments if s.text.strip()]
+            texts = transcribe_file(model, str(tmp))
             res = submit(fid, texts)
             elapsed = time.time() - t0
             durations.append(elapsed)

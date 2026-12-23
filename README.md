@@ -144,6 +144,15 @@ curl -X POST "$APP_URL/api/release" -H "Content-Type: application/json" \
 ```
 複数台の `remote_index.py` を並行起動しても、claim のリースで同じファイルは取り合いません。
 
+## 長時間ファイルの分割処理
+`indexer.py` と `remote_index.py` は、音声を少しずつデコードしながら約30分ごとに区切って文字起こしし、
+結果をつなげます(時刻はファイル先頭からの秒)。区切りは目安の前後2分で一番静かな位置です。
+`remote_index.py` を別PCにコピーする場合は `chunked_transcribe.py` も一緒に置いてください。
+```
+# export CHUNK_SEC=1800        # 1区間の目安(秒)。まだメモリが足りなければ 600 などに下げる
+# export CHUNK_SEARCH_SEC=120  # 区切り位置を探す範囲(目安の前後、秒)
+```
+
 ## DBの移行
 旧版のDB(文字起こし済みだけ登録)はそのまま使えます。起動時に `done` 列を追加し、既存の行を「済」にします。
 
