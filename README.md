@@ -94,6 +94,34 @@ systemd の場合は `Environment=GPIO_PLAY_PIN=17` と `SupplementaryGroups=gpi
 
 注意: サーバー再起動後は再生は止まった状態で、位置だけが残ります(自動では再開しません)。
 
+## 再生位置の保存先(サーバー DB / このブラウザのみ)
+
+既定では再生位置はサーバー(SQLite の `progress` / `now_playing`)に保存し、全ブラウザで共有します。
+同じ `RADIO_DB`(文字起こし)を使う別用途のインスタンスでは、位置だけブラウザ(localStorage)に逃がせます。
+
+- UI: プレイヤー下の「位置の保存」で **サーバー(DB)** / **このブラウザのみ** を切り替え(ブラウザごとに記憶)。
+- サーバー既定: `POSITION_STORE=db`(既定) または `browser`。
+  - `browser` のとき、このプロセスは DB にも `SYNC_FILE` にも位置を書きません(共有 DB を汚さない)。UI の選択も `browser` 固定になります。
+- 「このブラウザのみ」のとき:
+  - 位置は localStorage に保存。他端末・`SYNC_FILE`・他ブラウザとは共有しません。
+  - 他端末の「いま再生中」への追従もしません。
+- サーバーのスピーカー出力で再生中の位置は、従来どおりサーバー側が保存します。`POSITION_STORE=browser` のプロセスではスピーカー経由の保存も行いません。
+
+同じ文字起こし DB を共有しつつ、同期用と非同期用を分ける例:
+```
+# 同期する方(TurnPlayerAndroid 等と共有)
+export RADIO_DB=/data/radio/transcripts.db
+export SYNC_FILE=/data/sync/position.json
+export POSITION_STORE=db   # 省略可
+python app.py
+
+# 同期しない方(同じ DB、位置はブラウザのみ)
+export RADIO_DB=/data/radio/transcripts.db
+export POSITION_STORE=browser
+# SYNC_FILE は設定しない
+PORT=8001 python app.py
+```
+
 ## 他のプレーヤーと再生位置を同期する(ファイル)
 [TurnPlayerAndroid](https://github.com/tthogehoge/TurnPlayerAndroid) などと、1つの JSON ファイルを介して再生位置を引き継げます。
 `SYNC_FILE` を指定したときだけ有効です。

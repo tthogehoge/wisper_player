@@ -128,6 +128,12 @@ mark{background:#ffe066}
         <label><input type="checkbox" id="auto" checked> 終わったら次(一覧の順)を連続再生</label>
         <label style="margin-left:12px"><input type="checkbox" id="follow" checked> 追従</label>
         <label style="margin-left:12px" title="大きな音と小さな音の差を抑えて聞きやすくします（元ファイルは変更しません）"><input type="checkbox" id="compress" checked> 音量差を抑える</label>
+        <label style="margin-left:12px" title="サーバー=全ブラウザ・他端末・SYNC_FILEと共有。このブラウザのみ=localStorageに保存しDB/SYNC_FILEを更新しない（同じDBを使う別用途の起動向け）">位置の保存
+          <select id="pos-store">
+            <option value="db">サーバー(DB)</option>
+            <option value="browser">このブラウザのみ</option>
+          </select>
+        </label>
       </div>
     </div>
     <div id="tr-pane">
@@ -237,6 +243,61 @@ let fileData=[], mode='files', listQueue=[], searchHits=[];  // listQueue=連続
 
 const fileOf=id=>fileData.find(f=>f.id===id);
 
+// 再生位置の保存先: db=サーバー / browser=このブラウザの localStorage
+// サーバーの POSITION_STORE が既定。localStorage に明示保存があればそちら優先
+let posStore='db';
+const POS_KEY='radio-pos-store', PROG_KEY='radio-progress', NOW_KEY='radio-now';
+function isPosLocal(){ return posStore==='browser'; }
+function loadLocalProgress(){
+  try{ const o=JSON.parse(localStorage.getItem(PROG_KEY)||'{}'); return (o&&typeof o==='object')?o:{}; }
+  catch(_){ return {}; }
+}
+function saveLocalProgress(id, pos, stop){
+  if(id==null||!isFinite(pos)) return;
+  const all=loadLocalProgress();
+  all[String(id)]={pos:Math.max(0, +pos), updated:Date.now()/1000};
+  try{ localStorage.setItem(PROG_KEY, JSON.stringify(all)); }catch(_){}
+  try{
+    const f=fileOf(id);
+    localStorage.setItem(NOW_KEY, JSON.stringify({
+      id:+id, name:f?.name||'', pos:Math.max(0,+pos), updated:Date.now()/1000}));
+  }catch(_){}
+}
+function localPosOf(id){
+  const e=loadLocalProgress()[String(id)];
+  return e&&isFinite(e.pos)?e.pos:0;
+}
+function mergeLocalPosIntoFiles(){
+  if(!isPosLocal()) return;
+  const all=loadLocalProgress();
+  fileData.forEach(f=>{
+    const e=all[String(f.id)];
+    if(e&&isFinite(e.pos)) f.pos=e.pos;
+  });
+}
+async function initPosStore(){
+  let serverDefault='db';
+  try{
+    const c=await (await fetch('/api/config')).json();
+    if(c&&(c.positionStore==='db'||c.positionStore==='browser')) serverDefault=c.positionStore;
+  }catch(_){}
+  const saved=localStorage.getItem(POS_KEY);
+  // サーバーが browser 固定のときはそれに従う(共有 DB を守る)。db のときはブラウザ側の選択を優先
+  if(serverDefault==='browser') posStore='browser';
+  else if(saved==='db'||saved==='browser') posStore=saved;
+  else posStore=serverDefault;
+  const sel=$('pos-store');
+  if(sel){
+    sel.value=posStore;
+    if(serverDefault==='browser'){ sel.disabled=true; sel.title='このサーバーは POSITION_STORE=browser のため位置はブラウザのみ'; }
+    sel.onchange=()=>{
+      posStore=sel.value==='browser'?'browser':'db';
+      try{ localStorage.setItem(POS_KEY, posStore); }catch(_){}
+      loadFiles();
+    };
+  }
+}
+
 function markList(scrollPlay, scrollView){
   list.querySelectorAll('li.playing,li.viewing').forEach(e=>{
     e.classList.remove('playing','viewing');
@@ -264,6 +325,7 @@ function makePlayBtn(title, onClick, disabled){
 
 async function loadFiles(){
   fileData=await (await fetch('/api/files')).json();
+  mergeLocalPosIntoFiles();
   if(mode==='search' && searchHits.length && qbox.value.trim()){
     // 本文検索結果は消さず、キューだけ同期
     listQueue=hitsOrdered().map(x=>({id:x.id,name:x.name,start:x.start||0}));
@@ -572,7 +634,7 @@ outSel.onchange=async()=>{
     }else{
       if(loaded){
         idlePos=pos; idleDur=p.duration||0;
-        try{ await post(playId,pos) }catch(_){}   // 停止中の位置も「いま再生中」としてサーバーに記録
+        try{ await post(playId,pos) }catch(_){}   // 停止中の位置も記録(ブラウザのみなら localStorage)
       }
       await pollSpk();
     }
@@ -584,7 +646,8 @@ outSel.onchange=async()=>{
     const wasPlaying=st.id!=null&&!st.paused;
     let pos=st.id!=null?(st.pos||0):0;
     if(st.id==null&&id!=null){
-      try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===id)?n.pos:(fileOf(id)?.pos||0) }catch(_){}
+      if(isPosLocal()) pos=fileOf(id)?.pos||0;
+      else try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===id)?n.pos:(fileOf(id)?.pos||0) }catch(_){}
     }
     try{ await spkApi('stop') }catch(_){}
     setOutMode('browser');
@@ -606,7 +669,8 @@ spkToggle.onclick=async()=>{
   if(spk.id==null){  // 停止中: 表示中のファイルを、サーバーが保持する位置から再生
     if(playId!=null){
       let pos=0;
-      try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===playId)?n.pos:(fileOf(playId)?.pos||0) }catch(_){}
+      if(isPosLocal()) pos=fileOf(playId)?.pos||0;
+      else try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===playId)?n.pos:(fileOf(playId)?.pos||0) }catch(_){}
       play(playId,pos,nowName.textContent.trim()||fileOf(playId)?.name);  // 画面に出ている位置からそのまま再生
     }
     return;
@@ -675,6 +739,10 @@ compressChk.addEventListener('change',()=>{
 p.addEventListener('play',()=>{ if(audioCtx&&audioCtx.state==='suspended') audioCtx.resume(); });
 
 function post(id,pos){
+  if(isPosLocal()){
+    saveLocalProgress(id, pos, false);
+    return Promise.resolve();
+  }
   return fetch('/api/progress',{method:'POST',keepalive:true,
     headers:{'Content-Type':'application/json'},body:JSON.stringify({id,pos})});
 }
@@ -716,6 +784,7 @@ function loadForBrowser(id,pos,autoplay){
 }
 // 他のブラウザ/端末で進んだ「いま再生中」を、こちらが再生していなければ取り込む
 async function syncNow(){
+  if(isPosLocal())return;  // ブラウザのみ保存のときは他端末の「いま再生中」に追従しない
   if(outMode==='server'||!p.paused)return;  // サーバー出力は状態ポーリングが追従/ブラウザ再生中は触らない
   let n=null;
   try{ n=await (await fetch('/api/now')).json() }catch(_){}
@@ -730,6 +799,10 @@ function save(stop){
   // src 差し替え直後はブラウザが位置を0に戻して timeupdate を出す。読み込み中の値は保存しない
   if(p.readyState<1)return;
   if(playId==null||advancing||p.ended||!isFinite(p.currentTime))return;
+  if(isPosLocal()){
+    saveLocalProgress(playId, p.currentTime, stop===true);
+    return;
+  }
   navigator.sendBeacon('/api/progress',
     new Blob([JSON.stringify({id:playId,pos:p.currentTime,stop:stop===true})],{type:'application/json'}));
 }
@@ -767,14 +840,26 @@ p.addEventListener('ended',async()=>{
 });
 
 async function init(){
+  await initPosStore();
   await loadFiles();
   await initOutput();
   // 本文検索結果があれば一覧を戻す（連続再生・再読込で消さない）
   if(!restoreListState() && mode==='files'){
     /* loadFiles 済み */
   }
-  // サーバーが保持する「いま再生中」へ合わせる（自動再生はしない。▶で続きから）
-  const n=await (await fetch('/api/now')).json();
+  // 「いま再生中」へ合わせる（自動再生はしない。▶で続きから）
+  // ブラウザのみ保存のときは localStorage、それ以外はサーバー
+  let n=null;
+  if(isPosLocal()){
+    try{ n=JSON.parse(localStorage.getItem(NOW_KEY)||'null'); }catch(_){ n=null; }
+    if(n&&n.id!=null){
+      const f=fileOf(n.id);
+      if(f) n={id:n.id, name:f.name||n.name||'', pos:localPosOf(n.id)};
+      else n=null;  // 一覧に無い id は無視
+    }else n=null;
+  }else{
+    try{ n=await (await fetch('/api/now')).json(); }catch(_){ n=null; }
+  }
   if(n&&playId==null){
     playId=n.id;
     setNowName(n.name);

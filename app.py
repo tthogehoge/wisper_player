@@ -14,6 +14,10 @@ ROOTS = _parse_roots(os.environ.get("RADIO_DIR", "/data/radio"))  # indexer.py �
 DB = os.environ.get("RADIO_DB", "transcripts.db")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
+# 再生位置の既定の保存先: db=サーバー(SQLite/SYNC_FILE) / browser=ブラウザのみ(localStorage)
+# ブラウザ側でも切り替え可。browser のときこのプロセスは DB/SYNC_FILE に位置を書かない
+_ps = os.environ.get("POSITION_STORE", "db").strip().lower()
+POSITION_STORE = _ps if _ps in ("db", "browser") else "db"
 # 設定時のみ POST /api/transcript で X-API-Key を要求(空なら認証なし)
 TRANSCRIPT_API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
 # リモート文字起こしの割当リース秒(期限切れで再割当可)
@@ -224,7 +228,11 @@ def _save_progress(fid, pos, stopped=False, updated=None):
     """ファイル別の再生位置(progress)と、全クライアント共通の「いま再生中」(now_playing)を同時に保存。
 
     updated を指定するのは同期ファイルから取り込むときだけ(そのときは書き戻さない)。
+    POSITION_STORE=browser のときはクライアント/スピーカーからの保存を無視する
+    (共有 DB の位置・SYNC_FILE を汚さない。pull_sync 経由の updated 指定も取り込まない)。
     """
+    if POSITION_STORE == "browser":
+        return
     fid, pos = int(fid), float(pos)
     ts = time.time() if updated is None else updated
     con = sqlite3.connect(DB, timeout=30)
@@ -245,6 +253,8 @@ def _save_progress(fid, pos, stopped=False, updated=None):
 
 def pull_sync():
     """同期ファイルの位置がこちらの記録より新しければ取り込む。"""
+    if POSITION_STORE == "browser":
+        return
     e = sync_file.load()
     if not e:
         return
@@ -427,6 +437,8 @@ class H(BaseHTTPRequestHandler):
                 self._safe_write(HTML)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+        elif u.path == "/api/config":
+            self.send_json({"positionStore": POSITION_STORE})
         elif u.path == "/api/search":
             v = parse_qs(u.query).get("query", [""])[0].strip()
             self.send_json(search(v) if v else [])
