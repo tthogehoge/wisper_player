@@ -12,8 +12,8 @@ import numpy as np
 SAMPLE_RATE = 16000
 # 1区間の目安(秒)
 CHUNK_SEC = float(os.environ.get("CHUNK_SEC", "1800"))
-# 目安の前後この秒数の範囲から区切り位置(無音)を探す
-CHUNK_SEARCH_SEC = float(os.environ.get("CHUNK_SEARCH_SEC", "120"))
+# 目安の前後この秒数の範囲から区切り位置(無音)を探す(上限は CHUNK_SEC の半分)
+CHUNK_SEARCH_SEC = float(os.environ.get("CHUNK_SEARCH_SEC", "900"))
 
 def _decode(path):
     """16kHz モノラル int16 の配列を少しずつ返す。"""

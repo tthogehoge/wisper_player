@@ -146,11 +146,11 @@ curl -X POST "$APP_URL/api/release" -H "Content-Type: application/json" \
 
 ## 長時間ファイルの分割処理
 `indexer.py` と `remote_index.py` は、音声を少しずつデコードしながら約30分ごとに区切って文字起こしし、
-結果をつなげます(時刻はファイル先頭からの秒)。区切りは目安の前後2分で一番静かな位置です。
+結果をつなげます(時刻はファイル先頭からの秒)。区切りは目安の前後15分(15〜45分の位置)で一番静かな位置です。
 `remote_index.py` を別PCにコピーする場合は `chunked_transcribe.py` も一緒に置いてください。
 ```
 # export CHUNK_SEC=1800        # 1区間の目安(秒)。まだメモリが足りなければ 600 などに下げる
-# export CHUNK_SEARCH_SEC=120  # 区切り位置を探す範囲(目安の前後、秒)
+# export CHUNK_SEARCH_SEC=900  # 区切り位置を探す幅(目安の前後、秒。上限は CHUNK_SEC の半分)
 ```
 
 ## DBの移行
