@@ -30,10 +30,13 @@ def available() -> bool:
 
 
 class Speaker:
-    """resolve(fid)->path|None / save_pos(fid,pos) / next_file(fid)->{id,start}|None を外から渡す。"""
+    """resolve(fid)->path|None / save_pos(fid,pos,stopped) / next_file(fid)->{id,start}|None /
+    newer(since)->{id,pos}|None (他の端末で更新された再生位置) を外から渡す。"""
 
-    def __init__(self, resolve, save_pos, next_file):
+    def __init__(self, resolve, save_pos, next_file, newer=None):
         self.resolve, self.save_pos, self.next_file = resolve, save_pos, next_file
+        self.newer = newer
+        self._paused_at = 0.0
         self._io = threading.Lock()        # IPC 1往復ずつ直列化
         self._state = threading.RLock()    # 再生状態の更新
         self._proc = None
@@ -189,7 +192,7 @@ class Speaker:
         self._last_save = time.time()
         with self._state:
             fid = self.fid
-        if fid is None:
+        if fid is None or self._get("pause", False):  # 一時停止中は位置が変わらないので保存しない
             return
         pos = self._get("time-pos")
         if isinstance(pos, (int, float)):
@@ -239,12 +242,12 @@ class Speaker:
         self._last_save = time.time()
         self.save_pos(fid, float(start))  # 「いま再生中」を即座にサーバーへ記録
 
-    def _save_current(self):
+    def _save_current(self, stopped=False):
         if self.fid is None:
             return
         pos = self._get("time-pos")
         if isinstance(pos, (int, float)):
-            self.save_pos(self.fid, float(pos))
+            self.save_pos(self.fid, float(pos), stopped)
 
     def play(self, fid, start=0.0, queue=None, compress=None, auto=None):
         with self._state:
@@ -266,9 +269,18 @@ class Speaker:
                 return
             if paused is None:
                 paused = not bool(self._get("pause", False))
+            if not paused and self.newer and self._get("pause", False):
+                # 一時停止中に他の端末で聴き進めていたら、その位置から再開する
+                n = self.newer(self._paused_at)
+                if n:
+                    if n["id"] != self.fid:
+                        self.queue = None
+                    self._start(n["id"], n["pos"])
+                    return
             self._ipc(["set_property", "pause", bool(paused)], ensure=False)
             if paused:
-                self._save_current()
+                self._save_current(stopped=True)
+                self._paused_at = time.time()
 
     def seek(self, pos):
         with self._state:
@@ -279,7 +291,7 @@ class Speaker:
     def stop(self):
         with self._state:
             if self._running() and self.fid is not None:
-                self._save_current()
+                self._save_current(stopped=True)
                 self.fid = None   # 先に外して end-file(stop) で次へ進まないようにする
                 self._ipc(["stop"], ensure=False)
             self.fid = None
@@ -328,7 +340,7 @@ class Speaker:
         self._closed = True
         if self._running():
             try:
-                self._save_current()
+                self._save_current(stopped=True)
             except Exception:
                 pass
             self._proc.terminate()

@@ -3,7 +3,7 @@
 import os, sqlite3, json, pathlib, re, mimetypes, time, signal, sys
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-import speaker, gpio_button
+import speaker, gpio_button, sync_file
 
 def _parse_roots(env_val: str):
     """RADIO_DIR を : 区切りで複数ルートに。空要素は無視。後方互換で単一パスも可。"""
@@ -156,6 +156,7 @@ def rel_under_roots(path):
 
 def file_list():
     scan()
+    pull_sync()
     rows = q("""SELECT f.id, f.path, f.mtime, f.done, p.pos FROM files f
                 LEFT JOIN progress p ON p.file_id=f.id""")
     rows = [r for r in rows if pathlib.Path(r["path"]).exists()]
@@ -219,24 +220,58 @@ def _audio_path(fid):
     p = pathlib.Path(r[0]["path"])
     return str(p.resolve()) if p.is_file() else None
 
-def _save_progress(fid, pos):
-    """ファイル別の再生位置(progress)と、全クライアント共通の「いま再生中」(now_playing)を同時に保存。"""
+def _save_progress(fid, pos, stopped=False, updated=None):
+    """ファイル別の再生位置(progress)と、全クライアント共通の「いま再生中」(now_playing)を同時に保存。
+
+    updated を指定するのは同期ファイルから取り込むときだけ(そのときは書き戻さない)。
+    """
     fid, pos = int(fid), float(pos)
+    ts = time.time() if updated is None else updated
     con = sqlite3.connect(DB, timeout=30)
     try:
-        con.execute("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,strftime('%s','now'))
+        con.execute("""INSERT INTO progress(file_id,pos,updated) VALUES(?,?,?)
                        ON CONFLICT(file_id) DO UPDATE SET pos=excluded.pos, updated=excluded.updated""",
-                    (fid, pos))
-        con.execute("""INSERT INTO now_playing(id,file_id,pos,updated) VALUES(1,?,?,strftime('%s','now'))
+                    (fid, pos, ts))
+        con.execute("""INSERT INTO now_playing(id,file_id,pos,updated) VALUES(1,?,?,?)
                        ON CONFLICT(id) DO UPDATE SET file_id=excluded.file_id, pos=excluded.pos,
-                                                     updated=excluded.updated""", (fid, pos))
+                                                     updated=excluded.updated""", (fid, pos, ts))
         con.commit()
     finally:
         con.close()
+    if updated is None:
+        r = q("SELECT path FROM files WHERE id=?", (fid,))
+        if r:
+            sync_file.record(pathlib.Path(r[0]["path"]).name, pos, ts, stopped)
+
+def pull_sync():
+    """同期ファイルの位置がこちらの記録より新しければ取り込む。"""
+    e = sync_file.load()
+    if not e:
+        return
+    last = q("""SELECT MAX(updated) AS u FROM
+                (SELECT updated FROM progress UNION ALL SELECT updated FROM now_playing)""")
+    if e["updated"] <= (last[0]["u"] or 0):
+        return
+    scan()
+    files = [(r["id"], pathlib.Path(r["path"])) for r in q("SELECT id, path FROM files")]
+    files = [(i, p.name) for i, p in files if p.exists()]
+    # ファイル名の一致を優先し、無ければ14桁日時が一致するもの(端末間で名前が違う場合)
+    hit = next((i for i, n in files if n == e["name"]), None)
+    if hit is None and e["key"]:
+        hit = next((i for i, n in files if sync_file.key_of(n) == e["key"]), None)
+    if hit is not None:
+        _save_progress(hit, max(0.0, e["pos"]), updated=e["updated"])
+
+def _newer_than(since):
+    """since より後に他の端末で更新された「いま再生中」(無ければ None)。"""
+    pull_sync()
+    r = q("SELECT file_id AS id, pos, updated FROM now_playing")
+    return r[0] if r and r[0]["updated"] > since else None
 
 def now_playing():
     """サーバーが保持する「いま再生中のファイルと位置」。どのブラウザからでも同じ値を返す。
     未記録(旧DB)のときは、最後に位置を保存したファイルで代用する。"""
+    pull_sync()
     rows = q("""SELECT f.id, f.path, n.pos, n.updated FROM now_playing n
                 JOIN files f ON f.id=n.file_id""")
     if not rows:
@@ -253,7 +288,7 @@ def _speaker_next(fid):
     return {"id": n["id"], "start": 0.0} if n else None
 
 # サーバー側スピーカー出力(mpv)。mpv が無い/SPEAKER_ENABLE=0 のときは UI に出ない
-SPEAKER = speaker.Speaker(_audio_path, _save_progress, _speaker_next)
+SPEAKER = speaker.Speaker(_audio_path, _save_progress, _speaker_next, _newer_than)
 
 def toggle_play():
     """GPIO ボタン等から呼ぶ再生/一時停止。再生中(一時停止中を含む)なら切替、
@@ -428,7 +463,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 d = json.loads(self.rfile.read(n))
-                _save_progress(d["id"], d["pos"])
+                _save_progress(d["id"], d["pos"], bool(d.get("stop")))
             except Exception:
                 return self.send_error(400)
             try:

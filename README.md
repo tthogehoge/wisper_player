@@ -94,6 +94,18 @@ systemd の場合は `Environment=GPIO_PLAY_PIN=17` と `SupplementaryGroups=gpi
 
 注意: サーバー再起動後は再生は止まった状態で、位置だけが残ります(自動では再開しません)。
 
+## 他のプレーヤーと再生位置を同期する(ファイル)
+[TurnPlayerAndroid](https://github.com/tthogehoge/TurnPlayerAndroid) などと、1つの JSON ファイルを介して再生位置を引き継げます。
+`SYNC_FILE` を指定したときだけ有効です。
+```
+export SYNC_FILE=/data/sync/position.json
+```
+- ファイルは Syncthing や rclone mount など、各端末から読み書きできる場所に置きます(フォルダは先に作成してください)。
+- 読み込み: 画面を開く/戻る、GPIO ボタンやサーバー出力の再開時に、ファイルの方が新しければその位置にします。
+- 書き出し: 一時停止・停止したとき。タブを閉じた場合などは、位置の保存が15秒途絶えた時点で書き出します。
+- 回の特定はファイル名、無ければファイル名中の14桁日時(YYYYMMDDhhmmss、JST)です。
+- 新旧は記録時刻で判定するため、端末の時計は合わせておいてください。
+
 ## 他PCで文字起こしして API で送る
 `indexer.py` が重い場合、別マシンがサーバーから仕事を受け取り、音声を HTTP で取得して文字起こしし、結果だけ返します(共有ストレージ不要)。
 

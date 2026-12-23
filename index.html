@@ -717,24 +717,25 @@ async function syncNow(){
   loadForBrowser(n.id,n.pos);
 }
 
-function save(){
+function save(stop){
   if(outMode==='server')return;  // サーバー出力中の位置はサーバーが保存する
   // src 差し替え直後はブラウザが位置を0に戻して timeupdate を出す。読み込み中の値は保存しない
   if(p.readyState<1)return;
   if(playId==null||advancing||p.ended||!isFinite(p.currentTime))return;
   navigator.sendBeacon('/api/progress',
-    new Blob([JSON.stringify({id:playId,pos:p.currentTime})],{type:'application/json'}));
+    new Blob([JSON.stringify({id:playId,pos:p.currentTime,stop:stop===true})],{type:'application/json'}));
 }
 p.addEventListener('timeupdate',()=>{
   updateCur(false);
   if(Date.now()-lastSent>5000){lastSent=Date.now();save()}
 });
 p.addEventListener('seeked',()=>updateCur(false));
-p.addEventListener('pause',save);
+p.addEventListener('pause',()=>save(true));
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){ if(!p.paused)save() }  // 再生していないタブは保存しない(他端末の位置を上書きしない)
   else syncNow();
 });
+window.addEventListener('focus',syncNow);  // 別の窓/端末から戻ったときに追従
 window.addEventListener('pagehide',()=>{ if(!p.paused)save() });
 
 function nextInList(finishedId){
