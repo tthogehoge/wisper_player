@@ -116,7 +116,7 @@ mark{background:#ffe066}
       <div id="spk">
         <button type="button" class="playbtn" id="spk-toggle" title="再生/一時停止">▶</button>
         <input type="range" id="spk-seek" min="0" max="1" step="1" value="0">
-        <span id="spk-time">00:00:00 / 00:00:00</span>
+        <span id="spk-time">--:--:-- / --:--:--</span>
         <label title="サーバー側の音量">🔈 <input type="range" id="spk-vol" min="0" max="100" step="1" value="100"></label>
         <select id="spk-dev" title="サーバーの出力デバイス"></select>
       </div>
@@ -471,6 +471,8 @@ const outSel=$('out'), outWrap=$('out-wrap'), pane=$('player-pane'),
       spkVol=$('spk-vol'), spkDev=$('spk-dev'), spkErr=$('spk-err');
 let outMode='browser', spk={id:null,pos:0,duration:0,paused:false}, spkTimer=null, spkDrag=false, volT=null;
 let idlePos=0, idleDur=0;  // サーバー停止中に表示する、保持された位置
+// 前回サーバー出力だった場合は、状態の取得を待たず最初からサーバー用の表示にする(<audio>が一瞬見えるのを防ぐ)
+if(localStorage.getItem('radio-output')==='server') pane.classList.add('server');
 const curTime=()=>outMode==='server'?(spk.pos||0):(p.currentTime||0);
 
 function showSpkErr(m){ spkErr.textContent=m||''; spkErr.style.display=m?'block':'none'; }
@@ -516,6 +518,11 @@ function applySpk(st){
     idlePos=0; idleDur=0;  // 再生が終わった(位置は0に戻っている)
     loadFiles();           // 一覧の位置バッジを更新
   }
+  if(st.id==null && st.now){
+    if(playId==null) showPlaying(st.now.id, st.now.name);               // 初回: 保持中のファイルを表示
+    if(st.now.id===playId && !spkDrag) idlePos=st.now.pos||0;           // 保持位置(他の端末で進めた分も反映)
+  }
+  spkSeek.disabled=(st.id==null);  // 停止中は長さが不明なのでシーク不可
   spkToggle.textContent=(st.id!=null&&!st.paused)?'⏸':'▶';
   if(!spkDrag){
     const pos=st.id!=null?(st.pos||0):idlePos, dur=st.id!=null?(st.duration||0):idleDur;
@@ -588,6 +595,7 @@ async function initOutput(){
   let avail=false, active=false;
   try{ const st=await (await fetch('/api/speaker/status')).json(); avail=!!st.available; active=st.id!=null }catch(_){}
   outWrap.hidden=!avail;
+  if(!avail) pane.classList.remove('server');  // mpv が使えないときはブラウザ表示へ戻す
   // サーバーが今スピーカーで再生中なら、別のブラウザで開いてもそのまま操作できるようサーバー出力にする
   if(avail && (localStorage.getItem('radio-output')==='server' || active)){
     setOutMode('server');
@@ -599,7 +607,7 @@ spkToggle.onclick=async()=>{
     if(playId!=null){
       let pos=0;
       try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===playId)?n.pos:(fileOf(playId)?.pos||0) }catch(_){}
-      play(playId,pos>5?pos:0,nowName.textContent.trim()||fileOf(playId)?.name);
+      play(playId,pos,nowName.textContent.trim()||fileOf(playId)?.name);  // 画面に出ている位置からそのまま再生
     }
     return;
   }

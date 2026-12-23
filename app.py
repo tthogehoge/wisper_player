@@ -442,7 +442,10 @@ class H(BaseHTTPRequestHandler):
                 r["name"] = pathlib.Path(r["path"]).name; del r["path"]
             self.send_json(rows)
         elif u.path == "/api/speaker/status":
-            self.send_json(SPEAKER.status())
+            st = SPEAKER.status()
+            if st["id"] is None:
+                st["now"] = now_playing()  # 停止中は、サーバーが保持している「いま再生中」(ファイルと位置)も返す
+            self.send_json(st)
         elif u.path == "/api/speaker/devices":
             self.speaker_call(SPEAKER.devices)
         elif m := re.fullmatch(r"/api/next/(\d+)", u.path):
