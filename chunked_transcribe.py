@@ -10,7 +10,7 @@ import av
 import numpy as np
 
 SAMPLE_RATE = 16000
-# 1区間の目安(秒)
+# 1区間の目安(秒)。0 なら区切らない
 CHUNK_SEC = float(os.environ.get("CHUNK_SEC", "1800"))
 # 目安の前後この秒数の範囲から区切り位置(無音)を探す(上限は CHUNK_SEC の半分)
 CHUNK_SEARCH_SEC = float(os.environ.get("CHUNK_SEARCH_SEC", "900"))
@@ -86,10 +86,15 @@ def _hms(sec):
 
 def transcribe_file(model, path):
     """ファイル全体を区間ごとに文字起こしし、[(text, ファイル先頭からの秒)] を返す。"""
+    if CHUNK_SEC == 0:
+        chunks = [(0.0, str(path))]  # ファイル全体を faster-whisper に任せる
+    else:
+        chunks = iter_chunks(str(path))
     texts = []
-    for i, (offset, audio) in enumerate(iter_chunks(str(path)), 1):
-        end = offset + len(audio) / SAMPLE_RATE
-        print(f"  chunk {i}: {_hms(offset)} - {_hms(end)}", flush=True)
+    for i, (offset, audio) in enumerate(chunks, 1):
+        if CHUNK_SEC != 0:
+            end = offset + len(audio) / SAMPLE_RATE
+            print(f"  chunk {i}: {_hms(offset)} - {_hms(end)}", flush=True)
         segments, _ = model.transcribe(audio, language="ja", vad_filter=True)
         # segments は遅延評価。次の区間を読む前にここで処理しきる
         texts.extend((s.text.strip(), offset + s.start)

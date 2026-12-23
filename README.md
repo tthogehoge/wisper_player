@@ -149,7 +149,7 @@ curl -X POST "$APP_URL/api/release" -H "Content-Type: application/json" \
 結果をつなげます(時刻はファイル先頭からの秒)。区切りは目安の前後15分(15〜45分の位置)で一番静かな位置です。
 `remote_index.py` を別PCにコピーする場合は `chunked_transcribe.py` も一緒に置いてください。
 ```
-# export CHUNK_SEC=1800        # 1区間の目安(秒)。まだメモリが足りなければ 600 などに下げる
+# export CHUNK_SEC=1800        # 1区間の目安(秒)。まだメモリが足りなければ 600 などに下げる。0 なら区切らない
 # export CHUNK_SEARCH_SEC=900  # 区切り位置を探す幅(目安の前後、秒。上限は CHUNK_SEC の半分)
 ```
 
