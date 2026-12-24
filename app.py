@@ -18,6 +18,8 @@ PORT = int(os.environ.get("PORT", "8000"))
 # ブラウザ側でも切り替え可。browser のときこのプロセスは DB/SYNC_FILE に位置を書かない
 _ps = os.environ.get("POSITION_STORE", "db").strip().lower()
 POSITION_STORE = _ps if _ps in ("db", "browser") else "db"
+# POSITION_STORE=browser のときのスピーカーの位置 (file_id, pos, updated)。このプロセス内だけで保持
+_local_now = None
 # 設定時のみ POST /api/transcript で X-API-Key を要求(空なら認証なし)
 TRANSCRIPT_API_KEY = os.environ.get("TRANSCRIPT_API_KEY", "").strip()
 # リモート文字起こしの割当リース秒(期限切れで再割当可)
@@ -169,7 +171,7 @@ def file_list():
     for r in rows:
         ts, name = order_key(r["path"], r["mtime"])
         out.append({"id": r["id"], "name": name, "rel": rel_under_roots(r["path"]),
-                    "ts": fmt_ts(ts), "pos": r["pos"] or 0,
+                    "ts": fmt_ts(ts), "pos": 0 if POSITION_STORE == "browser" else r["pos"] or 0,
                     "done": bool(r["done"]),
                     "recording": time.time() - r["mtime"] < RECORDING_SEC})
     return out
@@ -228,10 +230,11 @@ def _save_progress(fid, pos, stopped=False, updated=None):
     """ファイル別の再生位置(progress)と、全クライアント共通の「いま再生中」(now_playing)を同時に保存。
 
     updated を指定するのは同期ファイルから取り込むときだけ(そのときは書き戻さない)。
-    POSITION_STORE=browser のときはクライアント/スピーカーからの保存を無視する
-    (共有 DB の位置・SYNC_FILE を汚さない。pull_sync 経由の updated 指定も取り込まない)。
+    POSITION_STORE=browser のときは DB・SYNC_FILE に書かず、プロセス内にだけ保持する。
     """
+    global _local_now
     if POSITION_STORE == "browser":
+        _local_now = (int(fid), float(pos), time.time())
         return
     fid, pos = int(fid), float(pos)
     ts = time.time() if updated is None else updated
@@ -274,13 +277,23 @@ def pull_sync():
 
 def _newer_than(since):
     """since より後に他の端末で更新された「いま再生中」(無ければ None)。"""
+    if POSITION_STORE == "browser":  # 共有 DB の位置には追従しない
+        return None
     pull_sync()
     r = q("SELECT file_id AS id, pos, updated FROM now_playing")
     return r[0] if r and r[0]["updated"] > since else None
 
 def now_playing():
     """サーバーが保持する「いま再生中のファイルと位置」。どのブラウザからでも同じ値を返す。
-    未記録(旧DB)のときは、最後に位置を保存したファイルで代用する。"""
+    未記録(旧DB)のときは、最後に位置を保存したファイルで代用する。
+    POSITION_STORE=browser のときは DB を読まず、このプロセスのスピーカーの位置だけを返す。"""
+    if POSITION_STORE == "browser":
+        if not _local_now:
+            return None
+        fid, pos, updated = _local_now
+        path = _audio_path(fid)
+        return {"id": fid, "name": pathlib.Path(path).name, "pos": pos,
+                "updated": updated} if path else None
     pull_sync()
     rows = q("""SELECT f.id, f.path, n.pos, n.updated FROM now_playing n
                 JOIN files f ON f.id=n.file_id""")
@@ -449,7 +462,7 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/recent":
             rows = q("""SELECT f.id, f.path, p.pos FROM progress p
                         JOIN files f ON f.id=p.file_id
-                        ORDER BY p.updated DESC LIMIT 10""")
+                        ORDER BY p.updated DESC LIMIT 10""") if POSITION_STORE != "browser" else []
             for r in rows:
                 r["name"] = pathlib.Path(r["path"]).name; del r["path"]
             self.send_json(rows)

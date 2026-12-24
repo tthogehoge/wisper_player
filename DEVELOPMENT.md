@@ -94,7 +94,8 @@
 - 他端末の `GET /api/now` への追従（`syncNow`）もしない。
 - 一覧の途中位置バッジは、サーバーの `pos` の代わりに localStorage を載せる。
 
-注意: サーバーのスピーカーで再生している間の位置は、もともとサーバーが保存する。`POSITION_STORE=browser` のプロセスではその保存も行わない。
+注意: サーバーのスピーカーで再生している間の位置は、もともとサーバーが保存する。`POSITION_STORE=browser` のプロセスでは DB に保存せず、プロセス内(`_local_now`)にだけ保持する。
+このモードでは `now_playing()`・`_newer_than`・一覧の `pos` も共有 DB の位置を読まない。
 
 ## 同じ DB・複数 `app.py` のとき
 
@@ -126,13 +127,8 @@
 | `GET /api/files` | 一覧。各要素に `pos`（`pull_sync` 後の progress） |
 | `POST /api/progress` | `{ id, pos, stop? }` → `_save_progress` |
 
-## 既知の制限
-
-- `POSITION_STORE=browser` でも、停止中の `/api/speaker/status` とスピーカー再開時の `_newer_than` は共有 DB の `now_playing` を読む。
-  このため、同期用インスタンスが保存した回・位置に、非同期側のスピーカーが追従することがある。
-
 ## 変更するときの指針
 
-- 位置の「どの層を更新するか」を混ぜない。ブラウザのみモードは DB にも `SYNC_FILE` にも書かない。
+- 位置の「どの層を更新するか」を混ぜない。ブラウザのみモードは DB にも `SYNC_FILE` にも書かず、DB の位置も読まない。
 - `pull_sync` の比較対象を変えると、他端末との新旧判定と複数インスタンス共有の挙動が同時に変わる。
 - `now_playing` は「共有された現在地」、`progress` は「ファイルごとのしおり」という役割を維持する。

@@ -272,7 +272,7 @@ function mergeLocalPosIntoFiles(){
   const all=loadLocalProgress();
   fileData.forEach(f=>{
     const e=all[String(f.id)];
-    if(e&&isFinite(e.pos)) f.pos=e.pos;
+    f.pos=(e&&isFinite(e.pos))?e.pos:0;  // サーバー(DB)の位置は混ぜない
   });
 }
 async function initPosStore(){
@@ -669,7 +669,7 @@ spkToggle.onclick=async()=>{
   if(spk.id==null){  // 停止中: 表示中のファイルを、サーバーが保持する位置から再生
     if(playId!=null){
       let pos=0;
-      if(isPosLocal()) pos=fileOf(playId)?.pos||0;
+      if(isPosLocal()) pos=idlePos||fileOf(playId)?.pos||0;  // idlePos はスピーカーの停止位置
       else try{ const n=await (await fetch('/api/now')).json(); pos=(n&&n.id===playId)?n.pos:(fileOf(playId)?.pos||0) }catch(_){}
       play(playId,pos,nowName.textContent.trim()||fileOf(playId)?.name);  // 画面に出ている位置からそのまま再生
     }
