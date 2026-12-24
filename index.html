@@ -918,10 +918,13 @@ function runQuery(){
       renderFiles();
       return;
     }
-    let r=await (await fetch('/api/search?query='+encodeURIComponent(v))).json();
+    // パス/ファイル名フィルタはサーバー側で適用してから件数制限する
+    // （クライアント後段フィルタだと上位N件の外にいる該当ファイルが全部落ちる）
+    const nf=nfBox.value.trim();
+    let url='/api/search?query='+encodeURIComponent(v);
+    if(nf) url+='&nf='+encodeURIComponent(nf);
+    let r=await (await fetch(url)).json();
     if(my!==qSeq) return;  // 入力が変わった/クリアされたので破棄
-    const groups=parseNameFilter(nfBox.value);
-    if(groups) r=r.filter(x=>matchNameFilter(x, groups));
     renderSearchHits(r, true);
   },300);
 }

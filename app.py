@@ -193,22 +193,73 @@ def next_file(fid):
             return {"id": r["id"], "name": pathlib.Path(r["path"]).name}
     return None
 
-def search(query, limit=50):
+def parse_name_filter(s):
+    """ファイル名/パスフィルタ。クライアント(index.html)の parseNameFilter と同等。
+
+    & = AND、| = OR、空白 = 語の AND。括弧は無視。
+    戻り値: andClauses（各要素は orAlts、各 orAlt は小文字の語リスト）or None。
+    """
+    s = (s or "").strip()
+    if not s:
+        return None
+    s = re.sub(r"[()（）]", " ", s)
+    and_clauses = []
+    for part in re.split(r"&+", s):
+        part = part.strip()
+        if not part:
+            continue
+        or_alts = []
+        for g in part.split("|"):
+            words = [t.lower() for t in g.strip().split() if t]
+            if words:
+                or_alts.append(words)
+        if or_alts:
+            and_clauses.append(or_alts)
+    return and_clauses or None
+
+
+def match_name_filter(haystack, and_clauses):
+    """haystack(小文字の path/name) が and_clauses を満たすか。"""
+    if not and_clauses:
+        return True
+    n = haystack.lower()
+    return all(
+        any(all(t in n for t in words) for words in or_alts)
+        for or_alts in and_clauses
+    )
+
+
+def search(query, limit=500, name_filter=None):
     """本文検索。ヒットは日時の古い順(同一ファイル内は再生位置順)で返す。
 
     ORDER BY rank のままだと関連度順、LIKE 側は ORDER BY 無しで登録順(ファイル検索順)になり、
     連続再生キュー(listQueue)も古い順にならないため、最後に order_key で並べ替える。
+
+    name_filter があるときはパス/ファイル名で絞ってから limit を適用する。
+    フィルタで候補が薄まるのを避けるため、内部では多めに取ってから絞る。
     """
+    groups = parse_name_filter(name_filter)
+    # フィルタありのときは多めに取り、無しでも以前の50より広い上限
+    fetch = 5000 if groups else max(limit, 500)
     if len(query) >= 3:
         rows = q("""SELECT f.id, f.path, f.mtime, s.start,
                     snippet(segs,0,'<mark>','</mark>','…',12) AS snip
                     FROM segs s JOIN files f ON f.id=s.file_id
                     WHERE segs MATCH ? ORDER BY rank LIMIT ?""",
-                 ('"' + query.replace('"', '""') + '"', limit))
+                 ('"' + query.replace('"', '""') + '"', fetch))
     else:
         rows = q("""SELECT f.id, f.path, f.mtime, s.start, s.text AS snip
                     FROM segs s JOIN files f ON f.id=s.file_id
                     WHERE s.text LIKE ? LIMIT 5000""", (f"%{query}%",))
+    if groups:
+        filtered = []
+        for r in rows:
+            name = pathlib.Path(r["path"]).name
+            rel = rel_under_roots(r["path"])
+            hay = (str(rel or "") + "/" + name).replace("\\", "/").lower()
+            if match_name_filter(hay, groups):
+                filtered.append(r)
+        rows = filtered
     rows.sort(key=lambda r: (order_key(r["path"], r["mtime"]), r["start"] or 0))
     rows = rows[:limit]
     for r in rows:
@@ -453,8 +504,10 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/config":
             self.send_json({"positionStore": POSITION_STORE})
         elif u.path == "/api/search":
-            v = parse_qs(u.query).get("query", [""])[0].strip()
-            self.send_json(search(v) if v else [])
+            qs = parse_qs(u.query)
+            v = qs.get("query", [""])[0].strip()
+            nf = qs.get("nf", [""])[0]
+            self.send_json(search(v, name_filter=nf) if v else [])
         elif u.path == "/api/files":
             self.send_json(file_list())
         elif u.path == "/api/now":
