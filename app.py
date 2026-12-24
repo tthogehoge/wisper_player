@@ -235,31 +235,47 @@ def search(query, limit=500, name_filter=None):
     ORDER BY rank のままだと関連度順、LIKE 側は ORDER BY 無しで登録順(ファイル検索順)になり、
     連続再生キュー(listQueue)も古い順にならないため、最後に order_key で並べ替える。
 
-    name_filter があるときはパス/ファイル名で絞ってから limit を適用する。
-    フィルタで候補が薄まるのを避けるため、内部では多めに取ってから絞る。
+    name_filter があるときは「先にファイルを絞り、その中だけ本文検索」する。
+    （本文ヒット上位から後段フィルタすると、絞り込み対象のファイルが上位に居ないとき0件になる）
     """
     groups = parse_name_filter(name_filter)
-    # フィルタありのときは多めに取り、無しでも以前の50より広い上限
-    fetch = 5000 if groups else max(limit, 500)
-    if len(query) >= 3:
-        rows = q("""SELECT f.id, f.path, f.mtime, s.start,
-                    snippet(segs,0,'<mark>','</mark>','…',12) AS snip
-                    FROM segs s JOIN files f ON f.id=s.file_id
-                    WHERE segs MATCH ? ORDER BY rank LIMIT ?""",
-                 ('"' + query.replace('"', '""') + '"', fetch))
-    else:
-        rows = q("""SELECT f.id, f.path, f.mtime, s.start, s.text AS snip
-                    FROM segs s JOIN files f ON f.id=s.file_id
-                    WHERE s.text LIKE ? LIMIT 5000""", (f"%{query}%",))
-    if groups:
-        filtered = []
-        for r in rows:
-            name = pathlib.Path(r["path"]).name
-            rel = rel_under_roots(r["path"])
-            hay = (str(rel or "") + "/" + name).replace("\\", "/").lower()
-            if match_name_filter(hay, groups):
-                filtered.append(r)
-        rows = filtered
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    try:
+        file_clause = ""
+        if groups:
+            ids = []
+            for f in con.execute("SELECT id, path FROM files"):
+                name = pathlib.Path(f["path"]).name
+                rel = rel_under_roots(f["path"])
+                hay = (str(rel or "") + "/" + name).replace("\\", "/").lower()
+                if match_name_filter(hay, groups):
+                    ids.append(f["id"])
+            if not ids:
+                return []
+            # ホスト変数上限(既定999)を避けるため TEMP に載せて JOIN
+            con.execute("CREATE TEMP TABLE _nf_ids(id INTEGER PRIMARY KEY)")
+            con.executemany("INSERT INTO _nf_ids(id) VALUES (?)", [(i,) for i in ids])
+            file_clause = " AND f.id IN (SELECT id FROM _nf_ids)"
+
+        if len(query) >= 3:
+            sql = f"""SELECT f.id, f.path, f.mtime, s.start,
+                        snippet(segs,0,'<mark>','</mark>','…',12) AS snip
+                        FROM segs s JOIN files f ON f.id=s.file_id
+                        WHERE segs MATCH ?{file_clause}
+                        ORDER BY rank LIMIT ?"""
+            rows = [dict(r) for r in con.execute(
+                sql, ('"' + query.replace('"', '""') + '"', limit)).fetchall()]
+        else:
+            # LIKE は rank が無いので多めに取ってから日時順で切る
+            sql = f"""SELECT f.id, f.path, f.mtime, s.start, s.text AS snip
+                        FROM segs s JOIN files f ON f.id=s.file_id
+                        WHERE s.text LIKE ?{file_clause}
+                        LIMIT 5000"""
+            rows = [dict(r) for r in con.execute(sql, (f"%{query}%",)).fetchall()]
+    finally:
+        con.close()
+
     rows.sort(key=lambda r: (order_key(r["path"], r["mtime"]), r["start"] or 0))
     rows = rows[:limit]
     for r in rows:

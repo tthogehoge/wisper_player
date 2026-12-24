@@ -918,8 +918,7 @@ function runQuery(){
       renderFiles();
       return;
     }
-    // パス/ファイル名フィルタはサーバー側で適用してから件数制限する
-    // （クライアント後段フィルタだと上位N件の外にいる該当ファイルが全部落ちる）
+    // nf を渡すとサーバーが「先にファイルを絞り、その中だけ本文検索」する
     const nf=nfBox.value.trim();
     let url='/api/search?query='+encodeURIComponent(v);
     if(nf) url+='&nf='+encodeURIComponent(nf);
